@@ -189,7 +189,7 @@ function pageHtml({title, description, main, origin, path, indexable, article}) 
   if (origin && indexable) {
     const canonical = htmlEscape(origin + path);
     meta.push('<link rel="canonical" href="' + canonical + '">', '<meta property="og:url" content="' + canonical + '">');
-    const portrait = assets['/sharareh-vali-zadeh.webp'] ? origin + '/sharareh-vali-zadeh.webp' : null;
+    const portrait = assets['/sharareh-vali-zadeh.jpg'] ? origin + '/sharareh-vali-zadeh.jpg' : null;
     if (portrait) meta.push('<meta property="og:image" content="' + htmlEscape(portrait) + '">');
     const person = {'@type':'Person', '@id':origin + '/#sharareh', name:siteName, url:origin + '/', jobTitle:'روان‌شناس'};
     if (portrait) person.image = portrait;

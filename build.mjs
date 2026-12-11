@@ -8,19 +8,19 @@ const entries = [
   ['/calendar.js', 'calendar.js', 'text/javascript; charset=utf-8'],
 ];
 
-const portrait = 'assets/sharareh-vali-zadeh.webp';
+const portrait = 'assets/sharareh-vali-zadeh.jpg';
 const hasPortrait = await access(portrait).then(() => true, error => {
   if (error.code === 'ENOENT') return false;
   throw error;
 });
-if (hasPortrait) entries.push(['/sharareh-vali-zadeh.webp', portrait, 'image/webp']);
+if (hasPortrait) entries.push(['/sharareh-vali-zadeh.jpg', portrait, 'image/jpeg']);
 
 const assets = Object.fromEntries(await Promise.all(entries.map(async ([url,path,type]) =>
   [url, {type, data:(await readFile(path)).toString('base64')}]
 )));
 const page = Buffer.from(assets['/'].data, 'base64').toString('utf8');
 assets['/'].data = Buffer.from(hasPortrait ? page.replace('<!-- hero-portrait -->',
-  '<figure class="hero-photo portrait"><img src="/sharareh-vali-zadeh.webp" alt="شراره ولی زاده" width="870" height="1080" fetchpriority="high"></figure>') :
+  '<figure class="hero-photo portrait"><img src="/sharareh-vali-zadeh.jpg" alt="شراره ولی زاده" width="870" height="1080" fetchpriority="high"></figure>') :
   page.replace('class="wrap hero-grid"', 'class="wrap hero-grid no-portrait"')).toString('base64');
 
 await mkdir('dist/server', {recursive:true});
