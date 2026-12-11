@@ -75,11 +75,15 @@ async function listHomeArticles() {
 }
 
 async function bookingPage() {
-  const page = createPage('گرفتن نوبت مشاوره آنلاین', 'یکی از وقت‌های آزاد تقویم را برای جلسه آنلاین انتخاب کنید.');
+  const page = createPage('گرفتن نوبت مشاوره', 'نوع جلسه و یکی از وقت‌های آزاد تقویم را انتخاب کنید.');
   const layout = element('div', '', 'page-grid');
   layout.innerHTML = `
     <div class="panel">
       <form id="booking-form">
+        <fieldset><legend>نوع جلسه</legend><div class="choices">
+          <label class="choice"><input type="radio" name="modality" value="in-person" checked> حضوری</label>
+          <label class="choice"><input type="radio" name="modality" value="online"> آنلاین</label>
+        </div></fieldset>
         <fieldset><legend>وقت‌های آزاد</legend><div id="calendar">در حال دریافت وقت‌ها…</div><div class="calendar-times" id="calendar-times" aria-live="polite"></div></fieldset>
         <div id="contact" hidden>
           <label class="field">نام و نام خانوادگی<input name="name" required minlength="2" maxlength="100" autocomplete="name"></label>
@@ -93,7 +97,7 @@ async function bookingPage() {
     </div>
     <aside class="panel"><h2>پیش از رزرو</h2>
       <p id="checkout-mode" hidden></p>
-      <p>تاریخ‌ها شمسی و ساعت‌ها به وقت ایران هستند.</p>
+      <p>تاریخ‌ها شمسی و ساعت‌ها به وقت ایران هستند. هر وقت در تقویم فقط برای یک جلسه حضوری یا آنلاین قابل رزرو است.</p>
       <p>وقت هنگام پرداخت موقتاً نگه داشته می‌شود. نوبت پس از تأیید پرداخت قطعی می‌شود.</p>
     </aside>`;
   page.append(layout);
@@ -106,10 +110,14 @@ async function bookingPage() {
   const checkout = await api('/checkout').catch(() => null);
   if (!checkout?.enabled) notice(status, 'نوبت‌گیری پس از راه‌اندازی پرداخت فعال می‌شود.');
   if (checkout?.enabled && checkout.sandbox) notice(mode, 'این پرداخت آزمایشی است و پیامکی ارسال نمی‌شود.');
-  if (checkout?.enabled) {
-    const fee = new Intl.NumberFormat('fa-IR').format(checkout.amounts.online / 10);
-    notice(amount, 'هزینه جلسه آنلاین ' + fee + ' تومان');
+  function showFee() {
+    if (!checkout?.enabled) return;
+    const rial = checkout.amounts[form.elements.modality.value];
+    const fee = new Intl.NumberFormat('fa-IR').format(rial / 10);
+    notice(amount, 'هزینه جلسه ' + fee + ' تومان');
   }
+  showFee();
+  form.addEventListener('change', event => { if (event.target.name === 'modality') showFee(); });
 
   const times = layout.querySelector('#calendar-times');
   let visibleMonth = null;
@@ -179,7 +187,7 @@ async function bookingPage() {
 }
 
 async function managePage() {
-  const page = createPage('پنل مدیریت', 'مدیریت نوبت‌ها و انتشار مطالب سایت.');
+  const page = createPage('پنل مدیریت', 'مدیریت نوبت‌های حضوری و آنلاین و انتشار مطالب سایت.');
   const status = element('div', '', 'notice');
   status.setAttribute('role', 'status');
   status.hidden = true;

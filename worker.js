@@ -167,8 +167,8 @@ async function publishedArticle(db, id) {
 
 const publicPages = ['/', '/booking', '/articles'];
 const siteName = 'شراره ولی زاده';
-const homeTitle = siteName + ' | مشاوره روان‌شناسی آنلاین';
-const homeDescription = 'معرفی شراره ولی زاده، مطالب روان‌شناسی و دریافت نوبت مشاوره روان‌شناسی آنلاین.';
+const homeTitle = siteName + ' | مشاوره روان‌شناسی حضوری و آنلاین';
+const homeDescription = 'معرفی شراره ولی زاده، مطالب روان‌شناسی و دریافت نوبت مشاوره روان‌شناسی حضوری و آنلاین.';
 const decodeAsset = asset => Uint8Array.from(atob(asset.data), char => char.charCodeAt(0));
 const shell = new TextDecoder().decode(decodeAsset(assets['/']));
 
@@ -230,9 +230,9 @@ async function renderPage(request, env, url, ctx) {
   let article;
   let status = publicPages.includes(path) || path === '/manage' ? 200 : 404;
   if (path === '/booking' || path === '/manage') {
-    const heading = path === '/booking' ? 'گرفتن نوبت مشاوره آنلاین' : 'پنل مدیریت';
+    const heading = path === '/booking' ? 'گرفتن نوبت مشاوره' : 'پنل مدیریت';
     title = heading + ' | ' + siteName;
-    description = path === '/booking' ? 'تقویم شمسی نوبت‌های مشاوره روان‌شناسی آنلاین با شراره ولی زاده.' : 'پنل مدیریت سایت شراره ولی زاده.';
+    description = path === '/booking' ? 'تقویم شمسی نوبت‌های مشاوره روان‌شناسی حضوری و آنلاین با شراره ولی زاده.' : 'پنل مدیریت سایت شراره ولی زاده.';
     main = '<section class="wrap page"><h1>' + heading + '</h1><p>' + description + '</p></section>';
   } else if (path === '/booking/return') {
     status = 200;
