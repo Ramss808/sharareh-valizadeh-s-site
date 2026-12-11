@@ -4,7 +4,35 @@ const gatewayHost = {live:'https://payment.zarinpal.com', sandbox:'https://sandb
 const smsEndpoint = 'https://rest.payamak-panel.com/api/SendSMS/SendSMS';
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const authorityPattern = /^[A-Za-z0-9]{36}$/;
-const modalityNames = {online:'آنلاین', 'in-person':'حضوری'};
+export const services = {
+  'in-person': {label:'حضوری', minutes:45, amount:8_500_000},
+  online: {label:'آنلاین', minutes:45, amount:8_000_000},
+  phone: {label:'تلفنی', minutes:45, amount:8_000_000},
+  'couples-in-person': {label:'زوج حضوری', minutes:60, amount:12_000_000}
+};
+
+const serviceAmounts = Object.fromEntries(Object.entries(services).map(([key, service]) => [key, service.amount]));
+
+export function serviceFor(key) {
+  return typeof key === 'string' && Object.hasOwn(services, key) ? services[key] : null;
+}
+
+// Apply the same half-open interval check when listing, holding, or confirming a time.
+export function availableSlot(duration, now, paymentId = 'NULL') {
+  return `
+    s.length_minutes >= ${duration}
+    AND NOT EXISTS (
+      SELECT 1 FROM bookings AS b WHERE
+        b.slot_start > s.starts_at - 3600000 AND b.slot_start < s.starts_at + ${duration} * 60000
+        AND b.slot_start + b.duration_minutes * 60000 > s.starts_at
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM payments AS active WHERE active.state IN ('creating','pending') AND active.hold_until > ${now}
+        AND active.id IS NOT ${paymentId}
+        AND active.starts_at > s.starts_at - 3600000 AND active.starts_at < s.starts_at + ${duration} * 60000
+        AND active.starts_at + active.duration_minutes * 60000 > s.starts_at
+    )`;
+}
 const appointmentDate = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
   timeZone:'Asia/Tehran', dateStyle:'long', timeStyle:'short'
 });
@@ -20,18 +48,12 @@ function smsReady(env) {
     iranMobile(env.MANAGER_SMS_PHONE));
 }
 
-function fee(value) {
-  const amount = Number(value);
-  return Number.isSafeInteger(amount) && amount >= 1_000 && amount <= 1_000_000_000 && amount % 10 === 0 ? amount : null;
-}
-
 export function checkoutConfig(env, pathOrigin, isOwner) {
   const mode = env.ZARINPAL_MODE;
-  const amounts = {online:fee(env.ONLINE_FEE_RIAL),'in-person':fee(env.IN_PERSON_FEE_RIAL)};
   const liveReady = mode === 'live' && env.BOOKING_LIVE === 'true' && env.SITE_ORIGIN === pathOrigin && smsReady(env);
   const sandboxReady = mode === 'sandbox' && isOwner;
-  const enabled = Boolean((liveReady || sandboxReady) && amounts.online && amounts['in-person'] && uuid.test(env.ZARINPAL_MERCHANT_ID ?? ''));
-  return {enabled, sandbox:mode === 'sandbox', amounts:enabled ? amounts : null};
+  const enabled = Boolean((liveReady || sandboxReady) && uuid.test(env.ZARINPAL_MERCHANT_ID ?? ''));
+  return {enabled, sandbox:mode === 'sandbox', services, amounts:enabled ? serviceAmounts : null};
 }
 
 async function gatewayCall(mode, action, body) {
@@ -52,27 +74,23 @@ export async function beginCheckout(env, url, isOwner, body) {
   const {starts_at, modality} = body;
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   const phone = iranMobile(body.phone);
-  const amount = typeof modality === 'string' && Object.hasOwn(config.amounts, modality) ? config.amounts[modality] : null;
+  const service = serviceFor(modality);
   const now = Date.now();
-  if (!Number.isSafeInteger(starts_at) || starts_at <= now || !amount ||
+  if (!Number.isSafeInteger(starts_at) || starts_at <= now || !service ||
       !phone || name.length < 2 || name.length > 100) {
     return {status:400,error:'زمان، نوع جلسه، نام و شماره همراه ایرانی را بررسی کنید.'};
   }
 
+  const {amount, minutes} = service;
   const id = crypto.randomUUID();
   const mode = env.ZARINPAL_MODE;
   const db = env.DB;
   const held = await db.prepare(`
-    INSERT INTO payments (id,starts_at,modality,name,phone,amount_rial,mode,state,created_at,hold_until)
-    SELECT ?,starts_at,?,?,?,?,?,'creating',?,? FROM slots
-    WHERE starts_at = ? AND starts_at > ?
-      AND NOT EXISTS (SELECT 1 FROM bookings WHERE slot_start = starts_at)
-      AND NOT EXISTS (
-        SELECT 1 FROM payments AS p WHERE p.starts_at = slots.starts_at
-        AND p.state IN ('creating','pending') AND p.hold_until > ?
-      )
+    INSERT INTO payments (id,starts_at,modality,name,phone,amount_rial,mode,state,created_at,hold_until,duration_minutes)
+    SELECT ?1,s.starts_at,?2,?3,?4,?5,?6,'creating',?7,?8,?9 FROM slots AS s
+    WHERE s.starts_at = ?10 AND s.starts_at > ?7 AND ${availableSlot('?9', '?7')}
   `).bind(id, modality, name, phone, amount, mode, now, Math.min(now + holdLength, starts_at),
-    starts_at, now, now).run();
+    minutes, starts_at).run();
   if (!held.meta.changes) return {status:409,error:'این وقت دیگر آزاد نیست. زمان دیگری انتخاب کنید.'};
 
   const callback = new URL('/booking/return', url.origin);
@@ -98,7 +116,7 @@ async function sendSms(env, row) {
   const target = row.recipient === 'customer' ? row.phone : iranMobile(env.MANAGER_SMS_PHONE);
   const date = appointmentDate.format(row.starts_at);
   const text = (row.recipient === 'customer' ? 'نوبت شما با شراره ولی زاده قطعی شد.' : 'نوبت جدید قطعی شد.') +
-    '\n' + modalityNames[row.modality] + '، ' + date + '\nکد پیگیری: ' + row.booking_ref;
+    '\n' + services[row.modality].label + '، ' + row.duration_minutes + ' دقیقه، ' + date + '\nکد پیگیری: ' + row.booking_ref;
   try {
     const response = await fetch(smsEndpoint, {
       method:'POST', redirect:'error', signal:AbortSignal.timeout(10_000),
@@ -119,7 +137,7 @@ async function sendSms(env, row) {
 export async function dispatchBookingSms(env, paymentId, retry = false) {
   const db = env.DB;
   const {results} = await db.prepare(`
-    SELECT s.booking_ref,s.recipient,b.slot_start AS starts_at,b.modality,b.phone
+    SELECT s.booking_ref,s.recipient,b.slot_start AS starts_at,b.modality,b.phone,b.duration_minutes
     FROM booking_sms AS s JOIN bookings AS b ON b.reference = s.booking_ref
     WHERE s.booking_ref = ? AND s.state IN ('queued', ?)
   `).bind(paymentId, retry ? 'failed' : 'queued').all();
@@ -173,12 +191,13 @@ async function verifyPayment(env, payment, ctx) {
   const now = Date.now();
   const statements = [
     db.prepare(`
-      INSERT INTO bookings (slot_start,reference,modality,name,phone)
-      SELECT p.starts_at,p.id,p.modality,p.name,p.phone FROM payments AS p
+      INSERT INTO bookings (slot_start,reference,modality,name,phone,duration_minutes)
+      SELECT p.starts_at,p.id,p.modality,p.name,p.phone,p.duration_minutes FROM payments AS p
       JOIN slots AS s ON s.starts_at = p.starts_at
-      WHERE p.id = ? AND p.state = 'pending' AND p.hold_until > ? AND p.starts_at > ?
+      WHERE p.id = ?1 AND p.state = 'pending' AND p.hold_until > ?2 AND p.starts_at > ?2
+        AND ${availableSlot('p.duration_minutes', '?2', 'p.id')}
       ON CONFLICT(slot_start) DO NOTHING
-    `).bind(id, now, now),
+    `).bind(id, now),
     db.prepare(`
       UPDATE payments SET state = CASE
         WHEN EXISTS (SELECT 1 FROM bookings WHERE reference = payments.id) THEN 'paid'

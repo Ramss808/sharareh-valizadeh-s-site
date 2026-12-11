@@ -1,9 +1,8 @@
 import { standaloneAdmin } from './access.js';
-import { beginCheckout, checkoutConfig, completeCheckout, dispatchBookingSms, reconcilePayment } from './checkout.js';
+import { beginCheckout, checkoutConfig, completeCheckout, dispatchBookingSms, reconcilePayment, availableSlot, serviceFor } from './checkout.js';
 import { assets } from './assets.generated.js';
 
 const MINUTE = 60_000;
-const DURATION = 50 * MINUTE;
 const MAX_AHEAD = 90 * 24 * 60 * MINUTE;
 const samples = [
   {
@@ -167,8 +166,8 @@ async function publishedArticle(db, id) {
 
 const publicPages = ['/', '/booking', '/articles'];
 const siteName = 'شراره ولی زاده';
-const homeTitle = siteName + ' | مشاوره روان‌شناسی حضوری و آنلاین';
-const homeDescription = 'معرفی شراره ولی زاده، مطالب روان‌شناسی و دریافت نوبت مشاوره روان‌شناسی حضوری و آنلاین.';
+const homeTitle = siteName + ' | مشاوره روان‌شناسی حضوری، آنلاین و تلفنی';
+const homeDescription = 'معرفی شراره ولی زاده، مطالب روان‌شناسی و دریافت نوبت مشاوره روان‌شناسی حضوری، آنلاین و تلفنی.';
 const decodeAsset = asset => Uint8Array.from(atob(asset.data), char => char.charCodeAt(0));
 const shell = new TextDecoder().decode(decodeAsset(assets['/']));
 
@@ -232,7 +231,7 @@ async function renderPage(request, env, url, ctx) {
   if (path === '/booking' || path === '/manage') {
     const heading = path === '/booking' ? 'گرفتن نوبت مشاوره' : 'پنل مدیریت';
     title = heading + ' | ' + siteName;
-    description = path === '/booking' ? 'تقویم شمسی نوبت‌های مشاوره روان‌شناسی حضوری و آنلاین با شراره ولی زاده.' : 'پنل مدیریت سایت شراره ولی زاده.';
+    description = path === '/booking' ? 'تقویم شمسی نوبت‌های مشاوره روان‌شناسی حضوری، آنلاین و تلفنی با شراره ولی زاده.' : 'پنل مدیریت سایت شراره ولی زاده.';
     main = '<section class="wrap page"><h1>' + heading + '</h1><p>' + description + '</p></section>';
   } else if (path === '/booking/return') {
     status = 200;
@@ -277,7 +276,7 @@ async function renderPage(request, env, url, ctx) {
   }
   const indexable = allowIndex && status === 200 && path !== '/manage' && path !== '/booking/return';
   return new Response(request.method === 'HEAD' ? null : pageHtml({title,description,main,origin,path,indexable,article,
-      contactEmail:env.PUBLIC_CONTACT_EMAIL,contactTelegram:env.PUBLIC_CONTACT_TELEGRAM}), {
+      contactEmail:env.PUBLIC_CONTACT_EMAIL ?? 'sharareh.valizadeh3782@gmail.com',contactTelegram:env.PUBLIC_CONTACT_TELEGRAM}), {
     status,
     headers:{...responseHeaders,'Content-Type':'text/html; charset=utf-8',
       'Content-Security-Policy':"default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'self'",
@@ -311,14 +310,14 @@ async function api(request, env, url, ctx) {
   if (!db) return failure('اتصال به پایگاه داده برقرار نیست.', 503);
   if (method === 'GET') {
     if (path === '/api/slots') {
+      const service = serviceFor(url.searchParams.get('modality') ?? 'in-person');
+      if (!service) return failure('نوع جلسه معتبر نیست.');
       const now = Date.now();
       const {results} = await db.prepare(`
-        SELECT s.starts_at FROM slots AS s LEFT JOIN bookings AS b ON s.starts_at = b.slot_start
-        WHERE b.slot_start IS NULL AND s.starts_at > ? AND s.starts_at <= ?
-        AND NOT EXISTS (SELECT 1 FROM payments AS p WHERE p.starts_at = s.starts_at
-          AND p.state IN ('creating','pending') AND p.hold_until > ?)
+        SELECT s.starts_at FROM slots AS s
+        WHERE s.starts_at > ?1 AND s.starts_at <= ?2 AND ${availableSlot('?3', '?1')}
         ORDER BY s.starts_at
-      `).bind(now, now + MAX_AHEAD, now).all();
+      `).bind(now, now + MAX_AHEAD, service.minutes).all();
       return json(results);
     }
     if (path === '/api/checkout') return json(checkoutConfig(env, url.origin, env.ZARINPAL_MODE === 'sandbox' && Boolean(await adminIdentity(request, env))));
@@ -338,7 +337,7 @@ async function api(request, env, url, ctx) {
       const now = Date.now();
       const [slots, articles, reviews, sms, pending] = await db.batch([
         db.prepare(`
-          SELECT s.starts_at,b.modality,b.name,b.phone,b.reference,p.mode,p.gateway_ref,
+          SELECT s.starts_at,s.length_minutes,b.duration_minutes,b.modality,b.name,b.phone,b.reference,p.mode,p.gateway_ref,
             EXISTS (SELECT 1 FROM payments AS hold WHERE hold.starts_at = s.starts_at
               AND hold.state IN ('creating','pending') AND hold.hold_until > ?) AS held
           FROM slots AS s LEFT JOIN bookings AS b ON s.starts_at = b.slot_start
@@ -383,14 +382,15 @@ async function api(request, env, url, ctx) {
     return json({ok:true});
   }
   if (path === '/api/admin/slots') {
-    if (!Number.isSafeInteger(start) || start % MINUTE || start <= now || start > now + MAX_AHEAD) {
+    const length = body.length_minutes ?? 60;
+    if (![45,60].includes(length) || !Number.isSafeInteger(start) || start % MINUTE || start <= now || start > now + MAX_AHEAD) {
       return failure('یک زمان معتبر تا ۹۰ روز آینده انتخاب کنید.');
     }
     const result = await db.prepare(
-      'INSERT INTO slots (starts_at) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM slots WHERE starts_at > ? AND starts_at < ?)'
-    ).bind(start, start - DURATION, start + DURATION).run();
+      'INSERT INTO slots (starts_at,length_minutes) VALUES (?,?) ON CONFLICT(starts_at) DO NOTHING'
+    ).bind(start, length).run();
     return result.meta.changes === 1 ? json({ok:true}, 201) :
-      failure('این وقت با یک جلسه ۵۰ دقیقه‌ای دیگر هم‌پوشانی دارد.', 409);
+      failure('این ساعت شروع قبلاً در تقویم ثبت شده است.', 409);
   }
   if (path === '/api/admin/slots/remove') {
     if (!Number.isSafeInteger(start)) return failure('زمان معتبر نیست.');

@@ -15,7 +15,10 @@ document.addEventListener('keydown', event => {
 const clock = new Intl.DateTimeFormat('fa-IR', {timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const day = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {timeZone:'Asia/Tehran',dateStyle:'full'});
 const dateTime = timestamp => day.format(timestamp) + '، ساعت ' + clock.format(timestamp);
-const modalityLabel = modality => modality === 'online' ? 'آنلاین' : 'حضوری';
+const modalityLabels = {online:'آنلاین','in-person':'حضوری',phone:'تلفنی','couples-in-person':'زوج حضوری'};
+const faNumber = new Intl.NumberFormat('fa-IR');
+const priceLabel = rial => faNumber.format(rial / 10) + ' تومان';
+const durationLabel = minutes => faNumber.format(minutes) + ' دقیقه';
 
 async function api(path, data) {
   const options = data === undefined ? {} : {
@@ -80,10 +83,7 @@ async function bookingPage() {
   layout.innerHTML = `
     <div class="panel">
       <form id="booking-form">
-        <fieldset><legend>نوع جلسه</legend><div class="choices">
-          <label class="choice"><input type="radio" name="modality" value="in-person" checked> حضوری</label>
-          <label class="choice"><input type="radio" name="modality" value="online"> آنلاین</label>
-        </div></fieldset>
+        <fieldset id="service-fieldset"><legend>نوع جلسه</legend><div class="service-options" id="service-options"></div></fieldset>
         <fieldset><legend>وقت‌های آزاد</legend><div id="calendar">در حال دریافت وقت‌ها…</div><div class="calendar-times" id="calendar-times" aria-live="polite"></div></fieldset>
         <div id="contact" hidden>
           <label class="field">نام و نام خانوادگی<input name="name" required minlength="2" maxlength="100" autocomplete="name"></label>
@@ -97,7 +97,7 @@ async function bookingPage() {
     </div>
     <aside class="panel"><h2>پیش از رزرو</h2>
       <p id="checkout-mode" hidden></p>
-      <p>تاریخ‌ها شمسی و ساعت‌ها به وقت ایران هستند. هر وقت در تقویم فقط برای یک جلسه حضوری یا آنلاین قابل رزرو است.</p>
+      <p>تاریخ‌ها شمسی و ساعت‌ها به وقت ایران هستند. هر بازه در تقویم مشترک فقط برای یک جلسه قابل رزرو است.</p>
       <p>وقت هنگام پرداخت موقتاً نگه داشته می‌شود. نوبت پس از تأیید پرداخت قطعی می‌شود.</p>
     </aside>`;
   page.append(layout);
@@ -107,26 +107,49 @@ async function bookingPage() {
   const status = layout.querySelector('#booking-status');
   const mode = layout.querySelector('#checkout-mode');
   const amount = layout.querySelector('#checkout-fee');
+  const serviceFieldset = layout.querySelector('#service-fieldset');
   const checkout = await api('/checkout').catch(() => null);
-  if (!checkout?.enabled) notice(status, 'نوبت‌گیری پس از راه‌اندازی پرداخت فعال می‌شود.');
-  if (checkout?.enabled && checkout.sandbox) notice(mode, 'این پرداخت آزمایشی است و پیامکی ارسال نمی‌شود.');
+  if (!checkout) {
+    calendar.textContent = 'دریافت تعرفه‌ها و وقت‌های آزاد ممکن نشد. صفحه را دوباره بارگذاری کنید.';
+    return;
+  }
+  if (!checkout.enabled) notice(status, 'نوبت‌گیری پس از راه‌اندازی پرداخت فعال می‌شود.');
+  if (checkout.sandbox && checkout.enabled) notice(mode, 'این پرداخت آزمایشی است و پیامکی ارسال نمی‌شود.');
+  const options = layout.querySelector('#service-options');
+  for (const [key, service] of Object.entries(checkout.services)) {
+    const label = element('label', '', 'choice service-option');
+    const control = document.createElement('input');
+    control.type = 'radio';
+    control.name = 'modality';
+    control.value = key;
+    control.checked = key === 'in-person';
+    const details = element('span', '', 'service-description');
+    details.append(element('strong', service.label),
+      element('span', durationLabel(service.minutes) + ' · ' + priceLabel(service.amount)));
+    label.append(control, details);
+    options.append(label);
+  }
   function showFee() {
-    if (!checkout?.enabled) return;
-    const rial = checkout.amounts[form.elements.modality.value];
-    const fee = new Intl.NumberFormat('fa-IR').format(rial / 10);
-    notice(amount, 'هزینه جلسه ' + fee + ' تومان');
+    const service = checkout.services[form.elements.modality.value];
+    notice(amount, service.label + ' · ' + durationLabel(service.minutes) + ' · ' + priceLabel(service.amount));
   }
   showFee();
-  form.addEventListener('change', event => { if (event.target.name === 'modality') showFee(); });
 
   const times = layout.querySelector('#calendar-times');
   let visibleMonth = null;
   let previousDate = null;
   let calendarView;
+  let refreshId = 0;
 
   async function refresh() {
+    const requestId = ++refreshId;
+    const modality = form.elements.modality.value;
+    calendar.textContent = 'در حال دریافت وقت‌ها…';
+    times.replaceChildren();
+    contact.hidden = true;
     try {
-      const slots = await api('/slots');
+      const slots = await api('/slots?modality=' + encodeURIComponent(modality));
+      if (requestId !== refreshId) return;
       const available = new Map();
       for (const {starts_at} of slots) {
         const date = iranDay(starts_at);
@@ -161,17 +184,21 @@ async function bookingPage() {
       else times.replaceChildren(element('p', slots.length ?
         'روزهای دارای وقت آزاد را انتخاب کنید.' : 'در حال حاضر وقت آزادی در تقویم ثبت نشده است.'));
     } catch (error) {
-      calendar.textContent = error.message;
-      times.replaceChildren();
-      contact.hidden = true;
+      if (requestId === refreshId) calendar.textContent = error.message;
     }
   }
 
+  serviceFieldset.addEventListener('change', () => {
+    showFee();
+    if (checkout.enabled) notice(status, '');
+    refresh();
+  });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(form));
     const button = form.querySelector('button[type=submit]');
     button.disabled = true;
+    serviceFieldset.disabled = true;
     notice(status, '');
     try {
       const result = await api('/bookings', {...data, starts_at:Number(data.slot)});
@@ -181,13 +208,14 @@ async function bookingPage() {
       if (error.status === 409) await refresh();
       notice(status, error.message, true);
       button.disabled = false;
+      serviceFieldset.disabled = false;
     }
   });
   await refresh();
 }
 
 async function managePage() {
-  const page = createPage('پنل مدیریت', 'مدیریت نوبت‌های حضوری و آنلاین و انتشار مطالب سایت.');
+  const page = createPage('پنل مدیریت', 'مدیریت تقویم جلسات و انتشار مطالب سایت.');
   const status = element('div', '', 'notice');
   status.setAttribute('role', 'status');
   status.hidden = true;
@@ -254,7 +282,13 @@ async function managePage() {
         <label class="field">ساعت شروع به وقت ایران
           <input name="time" type="time" required dir="ltr">
         </label>
-        <p class="note" id="persian-date">مدت هر جلسه ۵۰ دقیقه است.</p>
+        <label class="field">حداکثر مدت قابل رزرو از این ساعت
+          <select name="length_minutes">
+            <option value="60">۶۰ دقیقه، مناسب همه جلسات</option>
+            <option value="45">۴۵ دقیقه، مناسب جلسات فردی</option>
+          </select>
+        </label>
+        <p class="note" id="persian-date">روز و ساعت شروع را انتخاب کنید.</p>
         <button class="btn small" type="submit">افزودن وقت آزاد</button>
       </form>
       <ul class="list" id="slot-list"></ul>
@@ -291,6 +325,7 @@ async function managePage() {
   const pendingList = layout.querySelector('#pending-list');
   const newArticle = layout.querySelector('#new-article');
   const time = slotForm.elements.time;
+  const length = slotForm.elements.length_minutes;
   let adminDate = null;
   mountCalendar(layout.querySelector('#admin-calendar'), {
     onSelect(date) { adminDate = date; datePreview(); }
@@ -306,9 +341,10 @@ async function managePage() {
   function datePreview() {
     const start = selectedStart();
     layout.querySelector('#persian-date').textContent = Number.isFinite(start) ?
-      dateTime(start) + ' · جلسه ۵۰ دقیقه‌ای' : 'مدت هر جلسه ۵۰ دقیقه است.';
+      dateTime(start) + ' · حداکثر ' + durationLabel(Number(length.value)) : 'روز و ساعت شروع را انتخاب کنید.';
   }
   time.addEventListener('input', datePreview);
+  length.addEventListener('change', datePreview);
 
   function resetArticle() {
     editingId = '';
@@ -338,7 +374,7 @@ async function managePage() {
       info.append(element('strong', dateTime(slot.starts_at)));
       if (slot.reference) {
         const label = slot.mode === 'sandbox' ? 'رزرو آزمایشی' : 'رزرو قطعی';
-        info.append(element('p', slot.name + ' · ' + modalityLabel(slot.modality) + ' · ' + label));
+        info.append(element('p', slot.name + ' · ' + modalityLabels[slot.modality] + ' · ' + durationLabel(slot.duration_minutes) + ' · ' + label));
         info.append(element('bdi', slot.phone), element('p', slot.reference, 'note'));
         if (slot.mode === 'live') {
           info.append(element('p','رسید زرین‌پال: ' + slot.gateway_ref,'note'));
@@ -354,7 +390,7 @@ async function managePage() {
           }
           info.append(element('p','لغو این رزرو از مسیر رسیدگی مالی انجام می‌شود.','note'));
         }
-      } else info.append(element('p', slot.held ? 'در انتظار پرداخت' : 'آزاد'));
+      } else info.append(element('p', (slot.held ? 'در انتظار پرداخت' : 'زمان شروع') + ' · حداکثر ' + durationLabel(slot.length_minutes)));
       row.append(info);
       if (!slot.held && slot.mode !== 'live') {
         const button = element('button', slot.reference ? 'لغو رزرو' : 'حذف وقت', 'btn secondary small');
@@ -417,7 +453,7 @@ async function managePage() {
       return;
     }
     mutate(event.submitter, async () => {
-      await api('/admin/slots', {starts_at});
+      await api('/admin/slots', {starts_at, length_minutes:Number(length.value)});
       slotForm.reset();
       datePreview();
     }, 'وقت آزاد به تقویم اضافه شد.');

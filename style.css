@@ -107,3 +107,9 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}.notice{border-ra
   .footer{padding-bottom:92px}
 }
 @media(min-width:821px) and (max-width:1376px){.footer{padding-inline-end:55px}}
+.service-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.service-option{align-items:flex-start;min-width:0}
+.service-option input{margin-top:8px;flex:none}
+.service-description{display:grid;gap:1px}
+.service-description > span{font-size:.88rem;color:var(--muted)}
+@media(max-width:460px){.service-options{grid-template-columns:1fr}}
