@@ -1,3 +1,5 @@
+import { iranDay, mountCalendar } from '/calendar.js';
+
 const main = document.querySelector('main');
 const route = location.pathname;
 const clock = new Intl.DateTimeFormat('fa-IR', {timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -39,7 +41,7 @@ function createPage(title, intro = '') {
   page.append(element('h1', title));
   if (intro) page.append(element('p', intro));
   main.replaceChildren(page);
-  document.title = title + ' | شراره ولیزاده';
+  document.title = title + ' | شراره ولی زاده';
   return page;
 }
 
@@ -52,32 +54,14 @@ function renderArticleCards(container, articles) {
   }));
 }
 
-async function listArticles() {
-  const home = route === '/';
-  const page = home ? document.querySelector('#home-articles') :
-    createPage('مطالب روان‌شناسی', 'مطالب آموزشی درباره مشاوره، احساسات و رابطه‌ها.');
-  const cards = home ? page : element('div', '', 'cards');
-  if (!home) page.append(cards);
+async function listHomeArticles() {
+  const cards = document.querySelector('#home-articles');
   try {
     const articles = await api('/articles');
-    renderArticleCards(cards, home ? articles.slice(0, 3) : articles);
+    renderArticleCards(cards, articles.slice(0, 3));
   } catch {
     cards.replaceChildren(element('p', 'بارگذاری مطالب ممکن نشد. لطفاً دوباره تلاش کنید.'));
   }
-}
-
-async function showArticle(id) {
-  const page = createPage('مطالب روان‌شناسی');
-  const article = element('article', '', 'post');
-  page.append(article);
-  article.append(link('همه مطالب', '/articles'));
-  try {
-    const post = await api('/articles/' + id);
-    page.querySelector('h1').textContent = post.title;
-    document.title = post.title + ' | شراره ولیزاده';
-    article.append(element('p', post.category, 'eyebrow'), element('p', post.summary, 'lead'),
-      element('p', post.body, 'body'));
-  } catch (error) { article.append(element('p', error.message, 'notice error')); }
 }
 
 async function bookingPage() {
@@ -87,10 +71,10 @@ async function bookingPage() {
     <div class="panel">
       <form id="booking-form">
         <fieldset><legend>نوع جلسه</legend><div class="choices">
-          <label class="choice"><input type="radio" name="modality" value="in-person" checked> حضوری در مشهد</label>
+          <label class="choice"><input type="radio" name="modality" value="in-person" checked> حضوری</label>
           <label class="choice"><input type="radio" name="modality" value="online"> آنلاین</label>
         </div></fieldset>
-        <fieldset><legend>وقت‌های آزاد</legend><div id="calendar" aria-live="polite">در حال دریافت وقت‌ها…</div></fieldset>
+        <fieldset><legend>وقت‌های آزاد</legend><div id="calendar">در حال دریافت وقت‌ها…</div><div class="calendar-times" id="calendar-times" aria-live="polite"></div></fieldset>
         <div id="contact" hidden>
           <label class="field">نام و نام خانوادگی<input name="name" required minlength="2" maxlength="100" autocomplete="name"></label>
           <label class="field">شماره تماس<input name="phone" type="tel" required maxlength="26" dir="ltr" autocomplete="tel"></label>
@@ -101,7 +85,8 @@ async function bookingPage() {
       <div id="booking-status" class="notice" role="status" hidden></div>
     </div>
     <aside class="panel"><h2>پیش از رزرو</h2>
-      <p>ساعت‌ها به وقت ایران هستند. هر وقت تنها برای یک جلسه حضوری یا آنلاین قابل رزرو است.</p>
+      <p>در نسخه خصوصی، ثبت نوبت برای آزمایش در دسترس مدیر است.</p>
+      <p>تاریخ‌ها شمسی و ساعت‌ها به وقت ایران هستند.</p>
       <p>کد پیگیری را بعد از رزرو نگه دارید. هماهنگی نشانی یا شیوه برگزاری آنلاین با شماره تماس ثبت‌شده انجام می‌شود.</p>
     </aside>`;
   page.append(layout);
@@ -110,36 +95,51 @@ async function bookingPage() {
   const contact = layout.querySelector('#contact');
   const status = layout.querySelector('#booking-status');
 
+  const times = layout.querySelector('#calendar-times');
+  let visibleMonth = null;
+  let previousDate = null;
+  let calendarView;
+
   async function refresh() {
     try {
       const slots = await api('/slots');
-      calendar.replaceChildren();
-      if (!slots.length) {
-        calendar.append(element('p', 'در حال حاضر وقت آزادی در تقویم ثبت نشده است.'));
-        const reload = element('button', 'بررسی دوباره', 'btn secondary small');
-        reload.type = 'button';
-        reload.addEventListener('click', refresh);
-        calendar.append(reload);
+      const available = new Map();
+      for (const {starts_at} of slots) {
+        const date = iranDay(starts_at);
+        if (!available.has(date)) available.set(date, []);
+        available.get(date).push(starts_at);
       }
-      contact.hidden = true;
-      let lastDay;
-      for (const slot of slots) {
-        const date = day.format(slot.starts_at);
-        if (date !== lastDay) {
-          calendar.append(element('h3', date));
-          calendar.append(element('div', '', 'choices'));
-          lastDay = date;
+
+      function selectDate(date) {
+        previousDate = date;
+        visibleMonth = date;
+        contact.hidden = true;
+        times.replaceChildren(element('h3', day.format(date)));
+        const hours = element('div', '', 'choices');
+        for (const start of available.get(date) ?? []) {
+          const label = element('label', '', 'choice');
+          const input = document.createElement('input');
+          input.type = 'radio';
+          input.name = 'slot';
+          input.value = start;
+          input.addEventListener('change', () => { contact.hidden = false; });
+          label.append(input, clock.format(start));
+          hours.append(label);
         }
-        const label = element('label', '', 'choice');
-        const input = document.createElement('input');
-        input.type = 'radio';
-        input.name = 'slot';
-        input.value = slot.starts_at;
-        input.addEventListener('change', () => { contact.hidden = false; });
-        label.append(input, clock.format(slot.starts_at));
-        calendar.lastElementChild.append(label);
+        times.append(hours);
       }
-    } catch (error) { calendar.textContent = error.message; contact.hidden = true; }
+
+      contact.hidden = true;
+      const selected = available.has(previousDate) ? previousDate : null;
+      calendarView = mountCalendar(calendar, {available, selected, initialMonth:calendarView?.month ?? visibleMonth ?? slots[0]?.starts_at, onSelect:selectDate});
+      if (selected !== null) selectDate(selected);
+      else times.replaceChildren(element('p', slots.length ?
+        'روزهای دارای وقت آزاد را انتخاب کنید.' : 'در حال حاضر وقت آزادی در تقویم ثبت نشده است.'));
+    } catch (error) {
+      calendar.textContent = error.message;
+      times.replaceChildren();
+      contact.hidden = true;
+    }
   }
 
   form.addEventListener('submit', async event => {
@@ -173,19 +173,62 @@ async function managePage() {
   status.hidden = true;
   page.append(status);
   let state;
-  try { state = await api('/admin'); }
-  catch (error) {
+  try {
+    const {state:access} = await api('/admin/access');
+    if (access === 'sign-in') {
+      page.append(link('ورود با حساب مدیر', '/signin-with-chatgpt?return_to=%2Fmanage', 'btn'));
+      return;
+    }
+    if (access !== 'unlocked') {
+      const setup = access === 'setup';
+      const form = element('form', '', 'panel manage-access');
+      form.innerHTML = `
+        <h2>${setup ? 'تعیین رمز پنل' : 'رمز ورود به پنل'}</h2>
+        <label class="field">رمز عبور
+          <input name="password" dir="ltr" type="password" required minlength="14" maxlength="128" autocomplete="${setup ? 'new-password' : 'current-password'}">
+        </label>
+        ${setup ? '<label class="field">تکرار رمز عبور<input name="confirmation" dir="ltr" type="password" required minlength="14" maxlength="128" autocomplete="new-password"></label><p class="note">رمز باید دست‌کم ۱۴ نویسه داشته باشد.</p>' : ''}
+        <button class="btn" type="submit">${setup ? 'ذخیره رمز' : 'ورود به پنل'}</button>`;
+      page.append(form);
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const password = form.elements.password.value;
+        if (setup && password !== form.elements.confirmation.value) {
+          notice(status, 'رمز و تکرار آن یکسان نیستند.', true);
+          return;
+        }
+        const submit = form.querySelector('button');
+        submit.disabled = true;
+        try {
+          await api('/admin/session/' + (setup ? 'setup' : 'login'), {password});
+          form.reset();
+          await managePage();
+        } catch (error) { notice(status, error.message, true); }
+        finally { submit.disabled = false; }
+      });
+      return;
+    }
+    state = await api('/admin');
+  } catch (error) {
     notice(status, error.message, true);
-    if (error.status === 403) page.append(link('ورود با حساب مدیر', '/signin-with-chatgpt?return_to=%2Fmanage', 'btn'));
     return;
   }
-
+  const logout = element('button', 'قفل کردن پنل', 'btn secondary small');
+  logout.addEventListener('click', async () => {
+    logout.disabled = true;
+    try {
+      await api('/admin/session/logout', {});
+      await managePage();
+    } catch (error) { notice(status, error.message, true); logout.disabled = false; }
+  });
+  page.append(logout);
   const layout = element('div', '', 'manage-grid');
   layout.innerHTML = `
     <section class="panel"><h2>تقویم مشترک</h2>
       <form id="slot-form">
-        <label class="field">تاریخ و ساعت شروع به وقت ایران (میلادی)
-          <input name="datetime" type="datetime-local" required dir="ltr">
+        <fieldset><legend>تاریخ شمسی جلسه</legend><div id="admin-calendar"></div></fieldset>
+        <label class="field">ساعت شروع به وقت ایران
+          <input name="time" type="time" required dir="ltr">
         </label>
         <p class="note" id="persian-date">مدت هر جلسه ۵۰ دقیقه است.</p>
         <button class="btn small" type="submit">افزودن وقت آزاد</button>
@@ -212,15 +255,25 @@ async function managePage() {
   const articleForm = layout.querySelector('#article-form');
   const articleList = layout.querySelector('#article-list');
   const newArticle = layout.querySelector('#new-article');
-  const datetime = slotForm.elements.datetime;
+  const time = slotForm.elements.time;
+  let adminDate = null;
+  mountCalendar(layout.querySelector('#admin-calendar'), {
+    onSelect(date) { adminDate = date; datePreview(); }
+  });
   let editingId = '';
 
+  function selectedStart() {
+    if (adminDate === null || !time.value) return NaN;
+    const [hours, minutes] = time.value.split(':').map(Number);
+    return adminDate + hours * 3_600_000 + minutes * 60_000;
+  }
+
   function datePreview() {
-    const start = Date.parse(datetime.value + '+03:30');
+    const start = selectedStart();
     layout.querySelector('#persian-date').textContent = Number.isFinite(start) ?
       dateTime(start) + ' · جلسه ۵۰ دقیقه‌ای' : 'مدت هر جلسه ۵۰ دقیقه است.';
   }
-  datetime.addEventListener('input', datePreview);
+  time.addEventListener('input', datePreview);
 
   function resetArticle() {
     editingId = '';
@@ -279,7 +332,11 @@ async function managePage() {
 
   slotForm.addEventListener('submit', event => {
     event.preventDefault();
-    const starts_at = Date.parse(datetime.value + '+03:30');
+    const starts_at = selectedStart();
+    if (!Number.isFinite(starts_at)) {
+      notice(status, 'روز و ساعت شروع را انتخاب کنید.', true);
+      return;
+    }
     mutate(event.submitter, async () => {
       await api('/admin/slots', {starts_at});
       slotForm.reset();
@@ -299,6 +356,4 @@ async function managePage() {
 
 if (route === '/booking') bookingPage();
 else if (route === '/manage') managePage();
-else if (route === '/' || route === '/articles') listArticles();
-else if (/^\/articles\/[a-z0-9-]+$/.test(route)) showArticle(route.split('/').at(-1));
-else createPage('صفحه پیدا نشد').append(link('صفحه اصلی', '/'));
+else if (route === '/') listHomeArticles();

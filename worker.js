@@ -30,10 +30,94 @@ function failure(error, status = 400) {
   return json({error}, status);
 }
 
-function isAdmin(request, env) {
+function adminIdentity(request, env) {
   const email = request.headers.get('oai-authenticated-user-email');
-  return Boolean(env.ADMIN_EMAIL && request.headers.get('oai-authenticated-user-id') &&
-    email?.toLowerCase() === env.ADMIN_EMAIL.trim().toLowerCase());
+  return env.ADMIN_EMAIL && email?.toLowerCase() === env.ADMIN_EMAIL.trim().toLowerCase() ?
+    request.headers.get('oai-authenticated-user-id') : null;
+}
+
+const sessionName = '__Host-vali-admin';
+const sessionAge = 8 * 60 * 60;
+const encoder = new TextEncoder();
+const toHex = bytes => Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('');
+
+async function passwordDigest(password, salt) {
+  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
+  return toHex(await crypto.subtle.deriveBits({
+    name:'PBKDF2', hash:'SHA-256', iterations:100_000, salt:encoder.encode(salt)
+  }, key, 256));
+}
+
+function equalDigests(first, second) {
+  if (first.length !== second.length) return false;
+  let different = 0;
+  for (let i = 0; i < first.length; i++) different |= first.charCodeAt(i) ^ second.charCodeAt(i);
+  return different === 0;
+}
+
+async function tokenDigest(token) {
+  return toHex(await crypto.subtle.digest('SHA-256', encoder.encode(token)));
+}
+
+function sessionToken(request) {
+  const cookie = (request.headers.get('Cookie') ?? '').split('; ').find(item => item.startsWith(sessionName + '='));
+  const token = cookie?.slice(sessionName.length + 1);
+  return /^[a-f0-9]{64}$/.test(token ?? '') ? token : null;
+}
+
+async function isAdmin(request, env) {
+  const identity = adminIdentity(request, env);
+  const token = sessionToken(request);
+  return Boolean(identity && token && await env.DB.prepare(
+    'SELECT 1 FROM admin_sessions WHERE token_digest = ? AND identity = ? AND expires_at > ?'
+  ).bind(await tokenDigest(token), identity, Date.now()).first());
+}
+
+function sessionResponse(token, age) {
+  const response = json({ok:true});
+  response.headers.append('Set-Cookie', sessionName + '=' + token + '; Path=/; Max-Age=' + age + '; HttpOnly; Secure; SameSite=Strict');
+  return response;
+}
+
+async function adminSession(request, env, action, password) {
+  const identity = adminIdentity(request, env);
+  if (!identity) return failure('ابتدا با حساب کاربری مدیر سایت وارد شوید.', 403);
+  const db = env.DB;
+  const now = Date.now();
+  if (action === 'logout') {
+    const token = sessionToken(request);
+    if (token) await db.prepare('DELETE FROM admin_sessions WHERE token_digest = ? AND identity = ?')
+      .bind(await tokenDigest(token), identity).run();
+    return sessionResponse('', 0);
+  }
+  if (typeof password !== 'string' || password.length < 14 || password.length > 128) {
+    return failure('رمز باید بین ۱۴ تا ۱۲۸ نویسه باشد.');
+  }
+  const attempt = await db.prepare(
+    'INSERT INTO admin_login_limits (id,attempts,until_at) VALUES (1,1,?) ON CONFLICT(id) DO UPDATE SET attempts = CASE WHEN until_at <= ? THEN 1 ELSE attempts + 1 END, until_at = CASE WHEN until_at <= ? THEN excluded.until_at ELSE until_at END WHERE until_at <= ? OR attempts < 8 RETURNING attempts'
+  ).bind(now + 15 * MINUTE, now, now, now).first();
+  if (!attempt) return failure('تعداد تلاش‌ها زیاد است. تا ۱۵ دقیقه دیگر دوباره تلاش کنید.', 429);
+  const stored = await db.prepare('SELECT salt,digest FROM admin_password WHERE id = 1').first();
+  if (action === 'setup') {
+    if (stored) return failure('رمز مدیر قبلاً تعیین شده است.', 409);
+    const salt = toHex(crypto.getRandomValues(new Uint8Array(24)));
+    const digest = await passwordDigest(password, salt);
+    const result = await db.prepare('INSERT INTO admin_password (id,salt,digest) VALUES (1,?,?) ON CONFLICT(id) DO NOTHING')
+      .bind(salt, digest).run();
+    if (!result.meta.changes) return failure('رمز مدیر قبلاً تعیین شده است.', 409);
+  } else {
+    if (!stored || !equalDigests(await passwordDigest(password, stored.salt), stored.digest)) {
+      return failure('رمز پنل درست نیست.', 401);
+    }
+  }
+  const token = toHex(crypto.getRandomValues(new Uint8Array(32)));
+  await db.batch([
+    db.prepare('DELETE FROM admin_login_limits WHERE id = 1'),
+    db.prepare('DELETE FROM admin_sessions WHERE expires_at <= ?').bind(now),
+    db.prepare('INSERT INTO admin_sessions (token_digest, identity, expires_at) VALUES (?,?,?)')
+      .bind(await tokenDigest(token), identity, now + sessionAge * 1000)
+  ]);
+  return sessionResponse(token, sessionAge);
 }
 
 async function readBody(request) {
@@ -62,6 +146,136 @@ function clean(value) { return typeof value === 'string' ? value.trim() : ''; }
 function asciiDigits(value) { return value.replace(/[۰-۹٠-٩]/g, digit => String(digit.charCodeAt(0) & 15)); }
 const validId = /^[a-z0-9-]{1,64}$/;
 
+const htmlEscape = value => String(value).replace(/[&<>"']/g, char => ({
+  '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+})[char]);
+
+async function publishedArticles(db) {
+  const {results} = await db.prepare(
+    'SELECT id, title, category, summary, updated_at FROM articles WHERE published = 1 ORDER BY updated_at DESC'
+  ).all();
+  return [...results, ...samples.map(({id,title,category,summary}) => ({id,title,category,summary}))];
+}
+
+async function publishedArticle(db, id) {
+  return samples.find(sample => sample.id === id) ?? await db.prepare(
+    'SELECT id, title, category, summary, body, updated_at FROM articles WHERE id = ? AND published = 1'
+  ).bind(id).first();
+}
+
+const publicPages = ['/', '/booking', '/articles'];
+const siteName = 'شراره ولی زاده';
+const homeTitle = siteName + ' | مشاوره روان‌شناسی حضوری و آنلاین';
+const homeDescription = 'معرفی شراره ولی زاده، مطالب روان‌شناسی و دریافت نوبت مشاوره روان‌شناسی حضوری و آنلاین.';
+const decodeAsset = asset => Uint8Array.from(atob(asset.data), char => char.charCodeAt(0));
+const shell = new TextDecoder().decode(decodeAsset(assets['/']));
+
+function canonicalOrigin(env) {
+  try {
+    const url = new URL(env.SITE_ORIGIN);
+    return url.protocol === 'https:' && url.href === url.origin + '/' ? url.origin : null;
+  } catch { return null; }
+}
+
+function pageHtml({title, description, main, origin, path, indexable, article}) {
+  const meta = [
+    '<meta name="robots" content="' + (indexable ? 'index,follow' : 'noindex,nofollow') + '">',
+    '<meta property="og:locale" content="fa_IR">',
+    '<meta property="og:type" content="' + (article ? 'article' : 'website') + '">',
+    '<meta property="og:site_name" content="' + htmlEscape(siteName) + '">',
+    '<meta property="og:title" content="' + htmlEscape(title) + '">',
+    '<meta property="og:description" content="' + htmlEscape(description) + '">'
+  ];
+  if (origin && indexable) {
+    const canonical = htmlEscape(origin + path);
+    meta.push('<link rel="canonical" href="' + canonical + '">', '<meta property="og:url" content="' + canonical + '">');
+    const portrait = assets['/sharareh-vali-zadeh.webp'] ? origin + '/sharareh-vali-zadeh.webp' : null;
+    if (portrait) meta.push('<meta property="og:image" content="' + htmlEscape(portrait) + '">');
+    const person = {'@type':'Person', '@id':origin + '/#sharareh', name:siteName, url:origin + '/', jobTitle:'روان‌شناس'};
+    if (portrait) person.image = portrait;
+    const structured = [{'@type':'WebSite', '@id':origin + '/#website', name:siteName, url:origin + '/', inLanguage:'fa-IR'}, person];
+    if (article) {
+      const record = {'@type':'Article', headline:article.title, description:article.summary,
+        inLanguage:'fa-IR', mainEntityOfPage:origin + path, publisher:{'@id':person['@id']}};
+      if (article.updated_at) record.dateModified = new Date(article.updated_at).toISOString();
+      structured.push(record);
+    }
+    meta.push('<script type="application/ld+json">' + JSON.stringify({'@context':'https://schema.org','@graph':structured})
+      .replace(/</g, '\\u003c') + '</script>');
+  }
+  const doc = shell.replace(/<title>.*?<\/title>/, () => '<title>' + htmlEscape(title) + '</title>')
+    .replace(/<meta name="description" content="[^"]*">/, () => '<meta name="description" content="' + htmlEscape(description) + '">')
+    .replace('<!-- page-metadata -->', () => meta.join('\n'));
+  return main ? doc.replace(/<main id="main">[\s\S]*?<\/main>/, () => '<main id="main">' + main + '</main>') : doc;
+}
+
+async function renderPage(request, env, url) {
+  const path = url.pathname;
+  const origin = canonicalOrigin(env);
+  const allowIndex = origin && env.SEO_PUBLIC === 'true';
+  let title = homeTitle;
+  let description = homeDescription;
+  let main = '';
+  let article;
+  let status = publicPages.includes(path) || path === '/manage' ? 200 : 404;
+  if (path === '/booking' || path === '/manage') {
+    const heading = path === '/booking' ? 'گرفتن نوبت مشاوره' : 'پنل مدیریت';
+    title = heading + ' | ' + siteName;
+    description = path === '/booking' ? 'تقویم شمسی نوبت‌های مشاوره روان‌شناسی حضوری و آنلاین با شراره ولی زاده.' : 'پنل مدیریت سایت شراره ولی زاده.';
+    main = '<section class="wrap page"><h1>' + heading + '</h1><p>' + description + '</p></section>';
+  } else if (path === '/articles') {
+    title = 'مطالب روان‌شناسی | ' + siteName;
+    description = 'مطالب آموزشی درباره مشاوره، احساسات و رابطه‌ها.';
+    const articles = await publishedArticles(env.DB);
+    main = '<section class="wrap page" data-rendered="true"><h1>مطالب روان‌شناسی</h1><p>' + description + '</p><div class="cards">' +
+      articles.map(post => '<article class="card"><p class="eyebrow">' + htmlEscape(post.category) + '</p><h2 class="article-title">' +
+        htmlEscape(post.title) + '</h2><p>' + htmlEscape(post.summary) + '</p><a class="quiet" href="/articles/' +
+        encodeURIComponent(post.id) + '">خواندن مطلب</a></article>').join('') + '</div></section>';
+  } else if (/^\/articles\/[a-z0-9-]+$/.test(path)) {
+    article = await publishedArticle(env.DB, path.split('/').at(-1));
+    if (article) {
+      status = 200;
+      title = article.title + ' | ' + siteName;
+      description = article.summary;
+      main = '<section class="wrap page" data-rendered="true"><h1>' + htmlEscape(article.title) +
+        '</h1><article class="post"><a class="quiet" href="/articles">همه مطالب</a><p class="eyebrow">' +
+        htmlEscape(article.category) + '</p><p class="lead">' + htmlEscape(article.summary) + '</p><p class="body">' +
+        htmlEscape(article.body) + '</p></article></section>';
+    }
+  }
+  if (status === 404) {
+    title = 'صفحه پیدا نشد | ' + siteName;
+    description = 'نشانی در سایت پیدا نشد.';
+    main = '<section class="wrap page" data-rendered="true"><h1>صفحه پیدا نشد</h1><a class="quiet" href="/">صفحه اصلی</a></section>';
+  }
+  const indexable = allowIndex && status === 200 && path !== '/manage';
+  return new Response(request.method === 'HEAD' ? null : pageHtml({title,description,main,origin,path,indexable,article}), {
+    status,
+    headers:{...responseHeaders,'Content-Type':'text/html; charset=utf-8',
+      'Content-Security-Policy':"default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'self'",
+      'Cache-Control':'no-cache', 'X-Robots-Tag':indexable ? 'index, follow' : 'noindex, nofollow'}
+  });
+}
+
+async function crawlerFile(env, path) {
+  const origin = canonicalOrigin(env);
+  const enabled = origin && env.SEO_PUBLIC === 'true';
+  if (path === '/robots.txt') {
+    return new Response(enabled ?
+      'User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ' + origin + '/sitemap.xml\n' :
+      'User-agent: *\nDisallow: /\n', {headers:{'Content-Type':'text/plain; charset=utf-8'}});
+  }
+  if (!enabled) return new Response('Not found', {status:404});
+  const locations = [
+    ...publicPages.map(page => ({path:page})),
+    ...(await publishedArticles(env.DB)).map(post => ({path:'/articles/' + encodeURIComponent(post.id), updated:post.updated_at}))
+  ];
+  const xml = locations.map(entry => '<url><loc>' + htmlEscape(origin + entry.path) + '</loc>' +
+    (entry.updated ? '<lastmod>' + new Date(entry.updated).toISOString() + '</lastmod>' : '') + '</url>').join('');
+  return new Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + xml + '</urlset>',
+    {headers:{'Content-Type':'application/xml; charset=utf-8'}});
+}
+
 async function api(request, env, url) {
   const path = url.pathname;
   const db = env.DB;
@@ -69,26 +283,25 @@ async function api(request, env, url) {
   if (!db) return failure('اتصال به پایگاه داده برقرار نیست.', 503);
   if (method === 'GET') {
     if (path === '/api/slots') {
+      const now = Date.now();
       const {results} = await db.prepare(
-        'SELECT starts_at FROM slots LEFT JOIN bookings ON starts_at = slot_start WHERE slot_start IS NULL AND starts_at > ? ORDER BY starts_at LIMIT 200'
-      ).bind(Date.now()).all();
+        'SELECT starts_at FROM slots LEFT JOIN bookings ON starts_at = slot_start WHERE slot_start IS NULL AND starts_at > ? AND starts_at <= ? ORDER BY starts_at'
+      ).bind(now, now + MAX_AHEAD).all();
       return json(results);
     }
-    if (path === '/api/articles') {
-      const {results} = await db.prepare(
-        'SELECT id, title, category, summary FROM articles WHERE published = 1 ORDER BY updated_at DESC'
-      ).all();
-      return json([...results, ...samples.map(({id,title,category,summary}) => ({id,title,category,summary}))]);
-    }
+    if (path === '/api/articles') return json(await publishedArticles(db));
     if (path.startsWith('/api/articles/')) {
-      const id = path.split('/').at(-1);
-      const article = samples.find(sample => sample.id === id) ?? await db.prepare(
-        'SELECT id, title, category, summary, body FROM articles WHERE id = ? AND published = 1'
-      ).bind(id).first();
+      const article = await publishedArticle(db, path.split('/').at(-1));
       return article ? json(article) : failure('این مطلب در دسترس نیست.', 404);
     }
+    if (path === '/api/admin/access') {
+      if (!adminIdentity(request, env)) return json({state:'sign-in'});
+      if (await isAdmin(request, env)) return json({state:'unlocked'});
+      const stored = await db.prepare('SELECT 1 FROM admin_password WHERE id = 1').first();
+      return json({state:stored ? 'login' : 'setup'});
+    }
     if (path === '/api/admin') {
-      if (!isAdmin(request, env)) return failure('دسترسی به پنل برای حساب مدیر سایت است.', 403);
+      if (!await isAdmin(request, env)) return failure('برای دسترسی، پنل را با رمز باز کنید.', 403);
       const [slots, articles] = await db.batch([
         db.prepare('SELECT starts_at, modality, name, phone, reference FROM slots LEFT JOIN bookings ON starts_at = slot_start WHERE starts_at > ? OR slot_start IS NOT NULL ORDER BY starts_at DESC').bind(Date.now()),
         db.prepare('SELECT * FROM articles ORDER BY updated_at DESC')
@@ -102,13 +315,16 @@ async function api(request, env, url) {
     return failure('درخواست معتبر نیست.', 403);
   }
   const adminRoute = path.startsWith('/api/admin/');
-  if (adminRoute && !isAdmin(request, env)) return failure('دسترسی به پنل برای حساب مدیر سایت است.', 403);
+  const sessionAction = path.match(/^\/api\/admin\/session\/(setup|login|logout)$/)?.[1];
+  if (adminRoute && !sessionAction && !await isAdmin(request, env)) return failure('برای دسترسی، پنل را با رمز باز کنید.', 403);
   if (!adminRoute && path !== '/api/bookings') return failure('صفحه پیدا نشد.', 404);
   const body = await readBody(request);
   if (!body) return failure('اطلاعات درخواست معتبر نیست.');
+  if (sessionAction) return adminSession(request, env, sessionAction, body.password);
   const start = body.starts_at;
   const now = Date.now();
   if (path === '/api/bookings') {
+    if (env.SEO_PUBLIC === 'true' || !adminIdentity(request, env)) return failure('نوبت‌گیری عمومی پس از راه‌اندازی پرداخت فعال می‌شود.', 503);
     const modality = body.modality;
     const name = clean(body.name);
     const phone = asciiDigits(clean(body.phone)).replace(/[\s()-]/g, '');
@@ -170,19 +386,16 @@ export default {
       try { return await api(request, env, url); }
       catch { return failure('در حال حاضر انجام درخواست ممکن نیست. دوباره تلاش کنید.', 500); }
     }
-    const asset = assets[url.pathname];
-    if (asset && Object.hasOwn(assets, url.pathname)) {
-      return new Response(Uint8Array.from(atob(asset.data), char => char.charCodeAt(0)), {
-        headers: {...responseHeaders, 'Content-Type':asset.type, 'Cache-Control':'public, max-age=3600'}
-      });
-    }
     if (request.method !== 'GET' && request.method !== 'HEAD') return failure('روش درخواست پشتیبانی نمی‌شود.', 405);
-    const known = ['/', '/articles', '/booking', '/manage'].includes(url.pathname) || /^\/articles\/[a-z0-9-]+$/.test(url.pathname);
-    return new Response(request.method === 'HEAD' ? null : Uint8Array.from(atob(assets['/'].data), char => char.charCodeAt(0)), {
-      status:known ? 200 : 404,
-      headers:{...responseHeaders,'Content-Type':'text/html; charset=utf-8',
-        'Content-Security-Policy':"default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'self'",
-        'Cache-Control':'no-cache'}
-    });
+    try {
+      if (['/robots.txt', '/sitemap.xml'].includes(url.pathname)) return await crawlerFile(env, url.pathname);
+      if (url.pathname !== '/' && Object.hasOwn(assets, url.pathname)) {
+        const asset = assets[url.pathname];
+        return new Response(request.method === 'HEAD' ? null : decodeAsset(asset), {
+          headers: {...responseHeaders, 'Content-Type':asset.type, 'Cache-Control':'public, max-age=3600'}
+        });
+      }
+      return await renderPage(request, env, url);
+    } catch { return failure('در حال حاضر انجام درخواست ممکن نیست. دوباره تلاش کنید.', 503); }
   }
 };
