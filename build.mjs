@@ -7,6 +7,7 @@ const entries = [
   ['/vazirmatn.woff2', 'assets/vazirmatn.woff2', 'font/woff2'],
   ['/calendar.js', 'calendar.js', 'text/javascript; charset=utf-8'],
   ['/vali-zadeh-mark.svg', 'assets/vali-zadeh-mark.svg', 'image/svg+xml'],
+  ['/vali-zadeh-wordmark.svg', 'assets/vali-zadeh-wordmark.svg', 'image/svg+xml'],
 ];
 
 const portrait = 'assets/sharareh-vali-zadeh.jpg';
