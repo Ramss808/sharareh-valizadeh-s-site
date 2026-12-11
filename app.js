@@ -2,6 +2,16 @@ import { iranDay, mountCalendar } from '/calendar.js';
 
 const main = document.querySelector('main');
 const route = location.pathname;
+const contactWidget = document.querySelector('#contact-widget');
+document.addEventListener('click', event => {
+  if (contactWidget.open && !contactWidget.contains(event.target)) contactWidget.open = false;
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && contactWidget.open) {
+    contactWidget.open = false;
+    contactWidget.querySelector('summary').focus();
+  }
+});
 const clock = new Intl.DateTimeFormat('fa-IR', {timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const day = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {timeZone:'Asia/Tehran',dateStyle:'full'});
 const dateTime = timestamp => day.format(timestamp) + '، ساعت ' + clock.format(timestamp);
@@ -65,15 +75,11 @@ async function listHomeArticles() {
 }
 
 async function bookingPage() {
-  const page = createPage('گرفتن نوبت مشاوره', 'نوع جلسه را انتخاب کنید و یکی از وقت‌های آزاد تقویم را رزرو کنید.');
+  const page = createPage('گرفتن نوبت مشاوره آنلاین', 'یکی از وقت‌های آزاد تقویم را برای جلسه آنلاین انتخاب کنید.');
   const layout = element('div', '', 'page-grid');
   layout.innerHTML = `
     <div class="panel">
       <form id="booking-form">
-        <fieldset><legend>نوع جلسه</legend><div class="choices">
-          <label class="choice"><input type="radio" name="modality" value="in-person" checked> حضوری</label>
-          <label class="choice"><input type="radio" name="modality" value="online"> آنلاین</label>
-        </div></fieldset>
         <fieldset><legend>وقت‌های آزاد</legend><div id="calendar">در حال دریافت وقت‌ها…</div><div class="calendar-times" id="calendar-times" aria-live="polite"></div></fieldset>
         <div id="contact" hidden>
           <label class="field">نام و نام خانوادگی<input name="name" required minlength="2" maxlength="100" autocomplete="name"></label>
@@ -100,13 +106,10 @@ async function bookingPage() {
   const checkout = await api('/checkout').catch(() => null);
   if (!checkout?.enabled) notice(status, 'نوبت‌گیری پس از راه‌اندازی پرداخت فعال می‌شود.');
   if (checkout?.enabled && checkout.sandbox) notice(mode, 'این پرداخت آزمایشی است و پیامکی ارسال نمی‌شود.');
-  function showFee() {
-    if (!checkout?.enabled) return;
-    const rial = checkout.amounts[form.elements.modality.value];
-    notice(amount, 'هزینه جلسه ' + new Intl.NumberFormat('fa-IR').format(rial / 10) + ' تومان');
+  if (checkout?.enabled) {
+    const fee = new Intl.NumberFormat('fa-IR').format(checkout.amounts.online / 10);
+    notice(amount, 'هزینه جلسه آنلاین ' + fee + ' تومان');
   }
-  showFee();
-  form.addEventListener('change', event => { if (event.target.name === 'modality') showFee(); });
 
   const times = layout.querySelector('#calendar-times');
   let visibleMonth = null;
@@ -176,7 +179,7 @@ async function bookingPage() {
 }
 
 async function managePage() {
-  const page = createPage('پنل مدیریت', 'مدیریت نوبت‌های حضوری و آنلاین و انتشار مطالب سایت.');
+  const page = createPage('پنل مدیریت', 'مدیریت نوبت‌ها و انتشار مطالب سایت.');
   const status = element('div', '', 'notice');
   status.setAttribute('role', 'status');
   status.hidden = true;

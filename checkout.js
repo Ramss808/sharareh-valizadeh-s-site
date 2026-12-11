@@ -27,10 +27,10 @@ function fee(value) {
 
 export function checkoutConfig(env, pathOrigin, isOwner) {
   const mode = env.ZARINPAL_MODE;
-  const amounts = {online:fee(env.ONLINE_FEE_RIAL),'in-person':fee(env.IN_PERSON_FEE_RIAL)};
+  const amounts = {online:fee(env.ONLINE_FEE_RIAL)};
   const liveReady = mode === 'live' && env.BOOKING_LIVE === 'true' && env.SITE_ORIGIN === pathOrigin && smsReady(env);
   const sandboxReady = mode === 'sandbox' && isOwner;
-  const enabled = Boolean((liveReady || sandboxReady) && amounts.online && amounts['in-person'] && uuid.test(env.ZARINPAL_MERCHANT_ID ?? ''));
+  const enabled = Boolean((liveReady || sandboxReady) && amounts.online && uuid.test(env.ZARINPAL_MERCHANT_ID ?? ''));
   return {enabled, sandbox:mode === 'sandbox', amounts:enabled ? amounts : null};
 }
 
@@ -49,14 +49,15 @@ async function gatewayCall(mode, action, body) {
 export async function beginCheckout(env, url, isOwner, body) {
   const config = checkoutConfig(env, url.origin, isOwner);
   if (!config.enabled) return {status:503,error:'نوبت‌گیری پس از راه‌اندازی پرداخت فعال می‌شود.'};
-  const {starts_at, modality} = body;
+  const {starts_at, modality = 'online'} = body;
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   const phone = iranMobile(body.phone);
-  const amount = typeof modality === 'string' && Object.hasOwn(config.amounts, modality) ? config.amounts[modality] : null;
+  if (modality !== 'online') return {status:400,error:'رزرو اینترنتی برای جلسات آنلاین در دسترس است.'};
+  const amount = config.amounts.online;
   const now = Date.now();
   if (!Number.isSafeInteger(starts_at) || starts_at <= now || !amount ||
       !phone || name.length < 2 || name.length > 100) {
-    return {status:400,error:'زمان، نوع جلسه، نام و شماره همراه ایرانی را بررسی کنید.'};
+    return {status:400,error:'زمان، نام و شماره همراه ایرانی را بررسی کنید.'};
   }
 
   const id = crypto.randomUUID();

@@ -167,8 +167,8 @@ async function publishedArticle(db, id) {
 
 const publicPages = ['/', '/booking', '/articles'];
 const siteName = 'شراره ولی زاده';
-const homeTitle = siteName + ' | مشاوره روان‌شناسی حضوری و آنلاین';
-const homeDescription = 'معرفی شراره ولی زاده، مطالب روان‌شناسی و دریافت نوبت مشاوره روان‌شناسی حضوری و آنلاین.';
+const homeTitle = siteName + ' | مشاوره روان‌شناسی آنلاین';
+const homeDescription = 'معرفی شراره ولی زاده، مطالب روان‌شناسی و دریافت نوبت مشاوره روان‌شناسی آنلاین.';
 const decodeAsset = asset => Uint8Array.from(atob(asset.data), char => char.charCodeAt(0));
 const shell = new TextDecoder().decode(decodeAsset(assets['/']));
 
@@ -179,7 +179,7 @@ function canonicalOrigin(env) {
   } catch { return null; }
 }
 
-function pageHtml({title, description, main, origin, path, indexable, article}) {
+function pageHtml({title, description, main, origin, path, indexable, article, contactEmail, contactTelegram}) {
   const meta = [
     '<meta name="robots" content="' + (indexable ? 'index,follow' : 'noindex,nofollow') + '">',
     '<meta property="og:locale" content="fa_IR">',
@@ -208,7 +208,16 @@ function pageHtml({title, description, main, origin, path, indexable, article}) 
   const doc = shell.replace(/<title>.*?<\/title>/, () => '<title>' + htmlEscape(title) + '</title>')
     .replace(/<meta name="description" content="[^"]*">/, () => '<meta name="description" content="' + htmlEscape(description) + '">')
     .replace('<!-- page-metadata -->', () => meta.join('\n'));
-  return main ? doc.replace(/<main id="main">[\s\S]*?<\/main>/, () => '<main id="main">' + main + '</main>') : doc;
+  const channels = [];
+  if (/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(contactEmail ?? '')) {
+    const email = htmlEscape(contactEmail);
+    channels.push('<li><a href="mailto:' + email + '"><strong>ایمیل</strong><bdi dir="ltr">' + email + '</bdi></a></li>');
+  }
+  if (/^[a-z][a-z0-9_]{3,30}[a-z0-9]$/i.test(contactTelegram ?? '')) {
+    channels.push('<li><a href="https://t.me/' + contactTelegram + '"><strong>تلگرام</strong><span>ارسال پیام</span></a></li>');
+  }
+  const withContacts = doc.replace('<!-- additional-contact-channels -->', () => channels.join(''));
+  return main ? withContacts.replace(/<main id="main">[\s\S]*?<\/main>/, () => '<main id="main">' + main + '</main>') : withContacts;
 }
 
 async function renderPage(request, env, url, ctx) {
@@ -221,9 +230,9 @@ async function renderPage(request, env, url, ctx) {
   let article;
   let status = publicPages.includes(path) || path === '/manage' ? 200 : 404;
   if (path === '/booking' || path === '/manage') {
-    const heading = path === '/booking' ? 'گرفتن نوبت مشاوره' : 'پنل مدیریت';
+    const heading = path === '/booking' ? 'گرفتن نوبت مشاوره آنلاین' : 'پنل مدیریت';
     title = heading + ' | ' + siteName;
-    description = path === '/booking' ? 'تقویم شمسی نوبت‌های مشاوره روان‌شناسی حضوری و آنلاین با شراره ولی زاده.' : 'پنل مدیریت سایت شراره ولی زاده.';
+    description = path === '/booking' ? 'تقویم شمسی نوبت‌های مشاوره روان‌شناسی آنلاین با شراره ولی زاده.' : 'پنل مدیریت سایت شراره ولی زاده.';
     main = '<section class="wrap page"><h1>' + heading + '</h1><p>' + description + '</p></section>';
   } else if (path === '/booking/return') {
     status = 200;
@@ -267,7 +276,8 @@ async function renderPage(request, env, url, ctx) {
     main = '<section class="wrap page" data-rendered="true"><h1>صفحه پیدا نشد</h1><a class="quiet" href="/">صفحه اصلی</a></section>';
   }
   const indexable = allowIndex && status === 200 && path !== '/manage' && path !== '/booking/return';
-  return new Response(request.method === 'HEAD' ? null : pageHtml({title,description,main,origin,path,indexable,article}), {
+  return new Response(request.method === 'HEAD' ? null : pageHtml({title,description,main,origin,path,indexable,article,
+      contactEmail:env.PUBLIC_CONTACT_EMAIL,contactTelegram:env.PUBLIC_CONTACT_TELEGRAM}), {
     status,
     headers:{...responseHeaders,'Content-Type':'text/html; charset=utf-8',
       'Content-Security-Policy':"default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'self'",

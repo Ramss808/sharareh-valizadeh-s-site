@@ -78,3 +78,32 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}.notice{border-ra
 @media(max-width:430px){.trust-grid{grid-template-columns:1fr}.calendar-header .btn{padding-inline:7px}.calendar-header strong{font-size:.9rem}.calendar-day{min-height:36px}}
 .manage-grid{margin-top:16px}
 .card .article-title{font-size:1.35rem}
+.footer-contact{color:#d0dfd4;font-style:normal;max-width:42ch}
+.footer-contact a{text-decoration:underline;text-underline-offset:4px}
+.contact-widget{
+  position:fixed;z-index:10;inset-inline-end:max(16px,env(safe-area-inset-left));bottom:max(16px,env(safe-area-inset-bottom));
+}
+.contact-widget summary{
+  display:grid;justify-items:center;align-content:center;gap:2px;width:76px;height:76px;list-style:none;cursor:pointer;
+  background:var(--ink);color:var(--white);border:1px solid #9eb99d;border-radius:50%;box-shadow:0 6px 18px #173a3040;
+  line-height:1.25;font-size:.875rem;font-weight:750;
+}
+.contact-widget summary::-webkit-details-marker{display:none}
+.contact-widget summary:hover,.contact-widget[open] summary{background:#295144}
+.contact-card{
+  position:absolute;inset-inline-end:0;bottom:calc(100% + 10px);width:min(318px,calc(100vw - 32px));
+  max-height:calc(100vh - 120px);overflow:auto;background:var(--white);border:1px solid var(--line);border-radius:17px;
+  padding:15px;box-shadow:0 10px 24px #173a3026;
+}
+.contact-card h2{font-size:1.25rem;margin:0 0 9px}
+.contact-card ul{padding:0;margin:0;list-style:none}
+.contact-card a{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px;border-radius:8px}
+.contact-card a:hover{background:var(--sage)}
+.contact-card a span,.contact-card a bdi{font-size:.89rem;color:var(--muted);overflow-wrap:anywhere}
+.contact-card address{border-top:1px solid var(--line);margin-top:9px;padding:9px 8px 0;font-style:normal}
+.contact-card address p{font-size:.92rem}
+@media(max-width:430px){
+  .contact-widget summary{width:68px;height:68px}
+  .footer{padding-bottom:92px}
+}
+@media(min-width:821px) and (max-width:1376px){.footer{padding-inline-end:55px}}
