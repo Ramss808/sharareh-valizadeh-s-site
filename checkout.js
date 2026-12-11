@@ -1,0 +1,202 @@
+const minute = 60_000;
+const holdLength = 15 * minute;
+const gatewayHost = {live:'https://payment.zarinpal.com', sandbox:'https://sandbox.zarinpal.com'};
+const smsEndpoint = 'https://rest.payamak-panel.com/api/SendSMS/SendSMS';
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const authorityPattern = /^[A-Za-z0-9]{36}$/;
+const modalityNames = {online:'آنلاین', 'in-person':'حضوری'};
+const appointmentDate = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+  timeZone:'Asia/Tehran', dateStyle:'long', timeStyle:'short'
+});
+const digits = value => String(value ?? '').replace(/[۰-۹٠-٩]/g, digit => String(digit.charCodeAt(0) & 15));
+
+export function iranMobile(value) {
+  const clean = digits(value).trim().replace(/[\s()-]/g,'').replace(/^(?:\+98|0098|98)(?=9)/,'0');
+  return /^09[0-9]{9}$/.test(clean) ? clean : null;
+}
+
+function smsReady(env) {
+  return Boolean(env.MELI_WEB_USERNAME && env.MELI_WEB_PASSWORD && /^[0-9]{4,24}$/.test(env.MELI_SMS_FROM ?? '') &&
+    iranMobile(env.MANAGER_SMS_PHONE));
+}
+
+function fee(value) {
+  const amount = Number(value);
+  return Number.isSafeInteger(amount) && amount >= 1_000 && amount <= 1_000_000_000 && amount % 10 === 0 ? amount : null;
+}
+
+export function checkoutConfig(env, pathOrigin, isOwner) {
+  const mode = env.ZARINPAL_MODE;
+  const amounts = {online:fee(env.ONLINE_FEE_RIAL),'in-person':fee(env.IN_PERSON_FEE_RIAL)};
+  const liveReady = mode === 'live' && env.BOOKING_LIVE === 'true' && env.SITE_ORIGIN === pathOrigin && smsReady(env);
+  const sandboxReady = mode === 'sandbox' && isOwner;
+  const enabled = Boolean((liveReady || sandboxReady) && amounts.online && amounts['in-person'] && uuid.test(env.ZARINPAL_MERCHANT_ID ?? ''));
+  return {enabled, sandbox:mode === 'sandbox', amounts:enabled ? amounts : null};
+}
+
+async function gatewayCall(mode, action, body) {
+  const host = gatewayHost[mode];
+  const response = await fetch(host + '/pg/v4/payment/' + action + '.json', {
+    method:'POST', redirect:'error', signal:AbortSignal.timeout(10_000),
+    headers:{'Content-Type':'application/json','Accept':'application/json'},
+    body:JSON.stringify(body)
+  });
+  const result = await response.json();
+  if (!response.ok || !result?.data) throw new Error('Zarinpal response unavailable');
+  return result.data;
+}
+
+export async function beginCheckout(env, url, isOwner, body) {
+  const config = checkoutConfig(env, url.origin, isOwner);
+  if (!config.enabled) return {status:503,error:'نوبت‌گیری پس از راه‌اندازی پرداخت فعال می‌شود.'};
+  const {starts_at, modality} = body;
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  const phone = iranMobile(body.phone);
+  const amount = typeof modality === 'string' && Object.hasOwn(config.amounts, modality) ? config.amounts[modality] : null;
+  const now = Date.now();
+  if (!Number.isSafeInteger(starts_at) || starts_at <= now || !amount ||
+      !phone || name.length < 2 || name.length > 100) {
+    return {status:400,error:'زمان، نوع جلسه، نام و شماره همراه ایرانی را بررسی کنید.'};
+  }
+
+  const id = crypto.randomUUID();
+  const mode = env.ZARINPAL_MODE;
+  const db = env.DB;
+  const held = await db.prepare(`
+    INSERT INTO payments (id,starts_at,modality,name,phone,amount_rial,mode,state,created_at,hold_until)
+    SELECT ?,starts_at,?,?,?,?,?,'creating',?,? FROM slots
+    WHERE starts_at = ? AND starts_at > ?
+      AND NOT EXISTS (SELECT 1 FROM bookings WHERE slot_start = starts_at)
+      AND NOT EXISTS (
+        SELECT 1 FROM payments AS p WHERE p.starts_at = slots.starts_at
+        AND p.state IN ('creating','pending') AND p.hold_until > ?
+      )
+  `).bind(id, modality, name, phone, amount, mode, now, Math.min(now + holdLength, starts_at),
+    starts_at, now, now).run();
+  if (!held.meta.changes) return {status:409,error:'این وقت دیگر آزاد نیست. زمان دیگری انتخاب کنید.'};
+
+  const callback = new URL('/booking/return', url.origin);
+  callback.searchParams.set('ref',id);
+  try {
+    const data = await gatewayCall(mode, 'request', {
+      merchant_id:env.ZARINPAL_MERCHANT_ID, amount, currency:'IRR',
+      description:'پرداخت نوبت • ' + id, callback_url:callback.href
+    });
+    if (Number(data.code) !== 100 || !authorityPattern.test(data.authority ?? '')) throw new Error('Rejected');
+    const changed = await db.prepare("UPDATE payments SET authority = ?, state = 'pending' WHERE id = ? AND state = 'creating' AND hold_until > ?")
+      .bind(data.authority, id, Date.now()).run();
+    if (!changed.meta.changes) throw new Error('Expired');
+    return {status:201, redirect:gatewayHost[mode] + '/pg/StartPay/' + data.authority};
+  } catch {
+    await db.prepare("UPDATE payments SET state = 'failed' WHERE id = ? AND state = 'creating'").bind(id).run();
+    return {status:502,error:'ارتباط با زرین‌پال برقرار نشد. دوباره تلاش کنید.'};
+  }
+}
+
+async function sendSms(env, row) {
+  if (!smsReady(env)) return {state:'failed'};
+  const target = row.recipient === 'customer' ? row.phone : iranMobile(env.MANAGER_SMS_PHONE);
+  const date = appointmentDate.format(row.starts_at);
+  const text = (row.recipient === 'customer' ? 'نوبت شما با شراره ولی زاده قطعی شد.' : 'نوبت جدید قطعی شد.') +
+    '\n' + modalityNames[row.modality] + '، ' + date + '\nکد پیگیری: ' + row.booking_ref;
+  try {
+    const response = await fetch(smsEndpoint, {
+      method:'POST', redirect:'error', signal:AbortSignal.timeout(10_000),
+      body:new URLSearchParams({
+        username:env.MELI_WEB_USERNAME, password:env.MELI_WEB_PASSWORD, to:target,
+        from:env.MELI_SMS_FROM, text, isFlash:'false'
+      })
+    });
+    if (!response.ok) return {state:'uncertain'};
+    const data = await response.json();
+    if (Number(data.RetStatus) === 1 && /^[0-9]+$/.test(String(data.Value))) {
+      return {state:'submitted', providerRef:String(data.Value)};
+    }
+    return {state:Number.isInteger(Number(data.RetStatus)) && Number(data.RetStatus) !== 1 ? 'failed' : 'uncertain'};
+  } catch { return {state:'uncertain'}; }
+}
+
+export async function dispatchBookingSms(env, paymentId, retry = false) {
+  const db = env.DB;
+  const {results} = await db.prepare(`
+    SELECT s.booking_ref,s.recipient,b.slot_start AS starts_at,b.modality,b.phone
+    FROM booking_sms AS s JOIN bookings AS b ON b.reference = s.booking_ref
+    WHERE s.booking_ref = ? AND s.state IN ('queued', ?)
+  `).bind(paymentId, retry ? 'failed' : 'queued').all();
+  await Promise.all(results.map(async row => {
+    const claimed = await db.prepare(`
+      UPDATE booking_sms SET state = 'sending', updated_at = ?
+      WHERE booking_ref = ? AND recipient = ? AND state IN ('queued', ?)
+    `).bind(Date.now(), paymentId, row.recipient, retry ? 'failed' : 'queued').run();
+    if (!claimed.meta.changes) return;
+    const result = await sendSms(env, row);
+    await db.prepare("UPDATE booking_sms SET state = ?, provider_ref = ?, updated_at = ? WHERE booking_ref = ? AND recipient = ? AND state = 'sending'")
+      .bind(result.state, result.providerRef ?? null, Date.now(), paymentId, row.recipient).run();
+  }));
+}
+
+export async function completeCheckout(env, url, ctx) {
+  const id = url.searchParams.get('ref');
+  const authority = url.searchParams.get('Authority');
+  if (!uuid.test(id ?? '') || !authorityPattern.test(authority ?? '')) return {state:'invalid'};
+  const db = env.DB;
+  const payment = await db.prepare('SELECT * FROM payments WHERE id = ? AND authority = ?').bind(id, authority).first();
+  if (!payment || !['pending','paid','review'].includes(payment.state)) return {state:'invalid'};
+  if (payment.state === 'paid') {
+    if (payment.mode === 'live') ctx.waitUntil(dispatchBookingSms(env, id));
+    return {state:'paid', id, mode:payment.mode};
+  }
+  if (payment.state === 'review') return {state:'review', id};
+  if (url.searchParams.get('Status') !== 'OK') return {state:'cancelled'};
+
+  return verifyPayment(env, payment, ctx);
+}
+
+export async function reconcilePayment(env, id, ctx) {
+  if (!uuid.test(id ?? '')) return {state:'invalid'};
+  const payment = await env.DB.prepare("SELECT * FROM payments WHERE id = ? AND state = 'pending'").bind(id).first();
+  return payment ? verifyPayment(env, payment, ctx) : {state:'invalid'};
+}
+
+async function verifyPayment(env, payment, ctx) {
+  const {id,authority} = payment;
+  const db = env.DB;
+  let gatewayRef;
+  try {
+    const data = await gatewayCall(payment.mode, 'verify', {
+      merchant_id:env.ZARINPAL_MERCHANT_ID, amount:payment.amount_rial, authority
+    });
+    if (![100,101].includes(Number(data.code)) || !/^[0-9]+$/.test(String(data.ref_id ?? ''))) return {state:'pending'};
+    gatewayRef = String(data.ref_id);
+  } catch { return {state:'pending'}; }
+
+  const now = Date.now();
+  const statements = [
+    db.prepare(`
+      INSERT INTO bookings (slot_start,reference,modality,name,phone)
+      SELECT p.starts_at,p.id,p.modality,p.name,p.phone FROM payments AS p
+      JOIN slots AS s ON s.starts_at = p.starts_at
+      WHERE p.id = ? AND p.state = 'pending' AND p.hold_until > ? AND p.starts_at > ?
+      ON CONFLICT(slot_start) DO NOTHING
+    `).bind(id, now, now),
+    db.prepare(`
+      UPDATE payments SET state = CASE
+        WHEN EXISTS (SELECT 1 FROM bookings WHERE reference = payments.id) THEN 'paid'
+        ELSE 'review' END, gateway_ref = ?
+      WHERE id = ? AND state = 'pending'
+    `).bind(gatewayRef, id),
+  ];
+  if (payment.mode === 'live') {
+    for (const recipient of ['customer','manager']) {
+      statements.push(db.prepare(`
+        INSERT INTO booking_sms (booking_ref,recipient,state,updated_at)
+        SELECT id,?,'queued',? FROM payments WHERE id = ? AND state = 'paid'
+        ON CONFLICT(booking_ref,recipient) DO NOTHING
+      `).bind(recipient,now,id));
+    }
+  }
+  const results = await db.batch([...statements, db.prepare('SELECT state FROM payments WHERE id = ?').bind(id)]);
+  const state = results.at(-1).results[0].state;
+  if (state === 'paid' && payment.mode === 'live') ctx.waitUntil(dispatchBookingSms(env, id));
+  return {state,id,mode:payment.mode};
+}

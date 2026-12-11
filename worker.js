@@ -1,3 +1,5 @@
+import { standaloneAdmin } from './access.js';
+import { beginCheckout, checkoutConfig, completeCheckout, dispatchBookingSms, reconcilePayment } from './checkout.js';
 import { assets } from './assets.generated.js';
 
 const MINUTE = 60_000;
@@ -30,7 +32,8 @@ function failure(error, status = 400) {
   return json({error}, status);
 }
 
-function adminIdentity(request, env) {
+async function adminIdentity(request, env) {
+  if (env.ADMIN_IDENTITY_PROVIDER === 'cloudflare-access') return standaloneAdmin(request, env);
   const email = request.headers.get('oai-authenticated-user-email');
   return env.ADMIN_EMAIL && email?.toLowerCase() === env.ADMIN_EMAIL.trim().toLowerCase() ?
     request.headers.get('oai-authenticated-user-id') : null;
@@ -66,7 +69,7 @@ function sessionToken(request) {
 }
 
 async function isAdmin(request, env) {
-  const identity = adminIdentity(request, env);
+  const identity = await adminIdentity(request, env);
   const token = sessionToken(request);
   return Boolean(identity && token && await env.DB.prepare(
     'SELECT 1 FROM admin_sessions WHERE token_digest = ? AND identity = ? AND expires_at > ?'
@@ -80,7 +83,7 @@ function sessionResponse(token, age) {
 }
 
 async function adminSession(request, env, action, password) {
-  const identity = adminIdentity(request, env);
+  const identity = await adminIdentity(request, env);
   if (!identity) return failure('ابتدا با حساب کاربری مدیر سایت وارد شوید.', 403);
   const db = env.DB;
   const now = Date.now();
@@ -143,7 +146,6 @@ async function readBody(request) {
 }
 
 function clean(value) { return typeof value === 'string' ? value.trim() : ''; }
-function asciiDigits(value) { return value.replace(/[۰-۹٠-٩]/g, digit => String(digit.charCodeAt(0) & 15)); }
 const validId = /^[a-z0-9-]{1,64}$/;
 
 const htmlEscape = value => String(value).replace(/[&<>"']/g, char => ({
@@ -209,7 +211,7 @@ function pageHtml({title, description, main, origin, path, indexable, article}) 
   return main ? doc.replace(/<main id="main">[\s\S]*?<\/main>/, () => '<main id="main">' + main + '</main>') : doc;
 }
 
-async function renderPage(request, env, url) {
+async function renderPage(request, env, url, ctx) {
   const path = url.pathname;
   const origin = canonicalOrigin(env);
   const allowIndex = origin && env.SEO_PUBLIC === 'true';
@@ -223,6 +225,22 @@ async function renderPage(request, env, url) {
     title = heading + ' | ' + siteName;
     description = path === '/booking' ? 'تقویم شمسی نوبت‌های مشاوره روان‌شناسی حضوری و آنلاین با شراره ولی زاده.' : 'پنل مدیریت سایت شراره ولی زاده.';
     main = '<section class="wrap page"><h1>' + heading + '</h1><p>' + description + '</p></section>';
+  } else if (path === '/booking/return') {
+    status = 200;
+    title = 'نتیجه پرداخت | ' + siteName;
+    description = 'وضعیت پرداخت و نوبت مشاوره.';
+    const result = request.method === 'HEAD' ? {state:'invalid'} : await completeCheckout(env, url, ctx);
+    const messages = {
+      paid:result.mode === 'sandbox' ? 'پرداخت آزمایشی تأیید شد و نوبت آزمایشی ثبت شد.' : 'پرداخت تأیید شد و نوبت شما قطعی است.',
+      review:'پرداخت تأیید شد اما وقت قطعی نشد. کد زیر را برای پیگیری نگه دارید.',
+      pending:'تأیید پرداخت هنوز انجام نشده است. اگر پرداخت کرده‌اید، همین صفحه را دوباره بررسی کنید.',
+      cancelled:'پرداخت تکمیل نشد. وقت پس از پایان مهلت پرداخت دوباره آزاد می‌شود.',
+      invalid:'درخواست پرداخت پیدا نشد.'
+    };
+    const reference = result.id ? '<p>کد پیگیری <bdi dir="ltr">' + htmlEscape(result.id) + '</bdi></p>' : '';
+    main = '<section class="wrap page"><h1>نتیجه پرداخت</h1><p>' + messages[result.state] + '</p>' + reference +
+      (result.state === 'pending' ? '<p><a class="quiet" href="' + htmlEscape(url.pathname + url.search) + '">بررسی دوباره پرداخت</a></p>' : '') +
+      '<a class="quiet" href="/booking">بازگشت به تقویم</a></section>';
   } else if (path === '/articles') {
     title = 'مطالب روان‌شناسی | ' + siteName;
     description = 'مطالب آموزشی درباره مشاوره، احساسات و رابطه‌ها.';
@@ -248,12 +266,12 @@ async function renderPage(request, env, url) {
     description = 'نشانی در سایت پیدا نشد.';
     main = '<section class="wrap page" data-rendered="true"><h1>صفحه پیدا نشد</h1><a class="quiet" href="/">صفحه اصلی</a></section>';
   }
-  const indexable = allowIndex && status === 200 && path !== '/manage';
+  const indexable = allowIndex && status === 200 && path !== '/manage' && path !== '/booking/return';
   return new Response(request.method === 'HEAD' ? null : pageHtml({title,description,main,origin,path,indexable,article}), {
     status,
     headers:{...responseHeaders,'Content-Type':'text/html; charset=utf-8',
       'Content-Security-Policy':"default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'self'",
-      'Cache-Control':'no-cache', 'X-Robots-Tag':indexable ? 'index, follow' : 'noindex, nofollow'}
+      'Cache-Control':path === '/booking/return' ? 'no-store' : 'no-cache', 'X-Robots-Tag':indexable ? 'index, follow' : 'noindex, nofollow'}
   });
 }
 
@@ -276,7 +294,7 @@ async function crawlerFile(env, path) {
     {headers:{'Content-Type':'application/xml; charset=utf-8'}});
 }
 
-async function api(request, env, url) {
+async function api(request, env, url, ctx) {
   const path = url.pathname;
   const db = env.DB;
   const method = request.method;
@@ -284,29 +302,46 @@ async function api(request, env, url) {
   if (method === 'GET') {
     if (path === '/api/slots') {
       const now = Date.now();
-      const {results} = await db.prepare(
-        'SELECT starts_at FROM slots LEFT JOIN bookings ON starts_at = slot_start WHERE slot_start IS NULL AND starts_at > ? AND starts_at <= ? ORDER BY starts_at'
-      ).bind(now, now + MAX_AHEAD).all();
+      const {results} = await db.prepare(`
+        SELECT s.starts_at FROM slots AS s LEFT JOIN bookings AS b ON s.starts_at = b.slot_start
+        WHERE b.slot_start IS NULL AND s.starts_at > ? AND s.starts_at <= ?
+        AND NOT EXISTS (SELECT 1 FROM payments AS p WHERE p.starts_at = s.starts_at
+          AND p.state IN ('creating','pending') AND p.hold_until > ?)
+        ORDER BY s.starts_at
+      `).bind(now, now + MAX_AHEAD, now).all();
       return json(results);
     }
+    if (path === '/api/checkout') return json(checkoutConfig(env, url.origin, env.ZARINPAL_MODE === 'sandbox' && Boolean(await adminIdentity(request, env))));
     if (path === '/api/articles') return json(await publishedArticles(db));
     if (path.startsWith('/api/articles/')) {
       const article = await publishedArticle(db, path.split('/').at(-1));
       return article ? json(article) : failure('این مطلب در دسترس نیست.', 404);
     }
     if (path === '/api/admin/access') {
-      if (!adminIdentity(request, env)) return json({state:'sign-in'});
+      if (!await adminIdentity(request, env)) return json({state:env.ADMIN_IDENTITY_PROVIDER === 'cloudflare-access' ? 'access-denied' : 'sign-in'});
       if (await isAdmin(request, env)) return json({state:'unlocked'});
       const stored = await db.prepare('SELECT 1 FROM admin_password WHERE id = 1').first();
       return json({state:stored ? 'login' : 'setup'});
     }
     if (path === '/api/admin') {
       if (!await isAdmin(request, env)) return failure('برای دسترسی، پنل را با رمز باز کنید.', 403);
-      const [slots, articles] = await db.batch([
-        db.prepare('SELECT starts_at, modality, name, phone, reference FROM slots LEFT JOIN bookings ON starts_at = slot_start WHERE starts_at > ? OR slot_start IS NOT NULL ORDER BY starts_at DESC').bind(Date.now()),
-        db.prepare('SELECT * FROM articles ORDER BY updated_at DESC')
+      const now = Date.now();
+      const [slots, articles, reviews, sms, pending] = await db.batch([
+        db.prepare(`
+          SELECT s.starts_at,b.modality,b.name,b.phone,b.reference,p.mode,p.gateway_ref,
+            EXISTS (SELECT 1 FROM payments AS hold WHERE hold.starts_at = s.starts_at
+              AND hold.state IN ('creating','pending') AND hold.hold_until > ?) AS held
+          FROM slots AS s LEFT JOIN bookings AS b ON s.starts_at = b.slot_start
+          LEFT JOIN payments AS p ON b.reference = p.id
+          WHERE s.starts_at > ? OR b.slot_start IS NOT NULL ORDER BY s.starts_at DESC
+        `).bind(now, now),
+        db.prepare('SELECT * FROM articles ORDER BY updated_at DESC'),
+        db.prepare("SELECT id,starts_at,name,phone,amount_rial,gateway_ref FROM payments WHERE state = 'review' AND mode = 'live' ORDER BY created_at DESC"),
+        db.prepare("SELECT booking_ref,recipient,CASE WHEN state = 'sending' AND updated_at < ? THEN 'uncertain' ELSE state END AS state FROM booking_sms")
+          .bind(now - MINUTE),
+        db.prepare("SELECT id,starts_at,amount_rial,mode,hold_until FROM payments WHERE state = 'pending' ORDER BY created_at DESC LIMIT 50")
       ]);
-      return json({slots:slots.results, articles:articles.results});
+      return json({slots:slots.results, articles:articles.results, reviews:reviews.results, sms:sms.results, pending:pending.results});
     }
     return failure('صفحه پیدا نشد.', 404);
   }
@@ -324,20 +359,18 @@ async function api(request, env, url) {
   const start = body.starts_at;
   const now = Date.now();
   if (path === '/api/bookings') {
-    if (env.SEO_PUBLIC === 'true' || !adminIdentity(request, env)) return failure('نوبت‌گیری عمومی پس از راه‌اندازی پرداخت فعال می‌شود.', 503);
-    const modality = body.modality;
-    const name = clean(body.name);
-    const phone = asciiDigits(clean(body.phone)).replace(/[\s()-]/g, '');
-    if (!Number.isSafeInteger(start) || start <= now || !['online','in-person'].includes(modality) ||
-        name.length < 2 || name.length > 100 || !/^\+?[0-9]{8,15}$/.test(phone)) {
-      return failure('زمان، نوع جلسه، نام و شماره تماس را بررسی کنید.');
-    }
-    const reference = crypto.randomUUID();
-    const result = await db.prepare(
-      'INSERT INTO bookings (slot_start, reference, modality, name, phone) SELECT starts_at, ?, ?, ?, ? FROM slots WHERE starts_at = ? AND starts_at > ? ON CONFLICT(slot_start) DO NOTHING'
-    ).bind(reference, modality, name, phone, start, now).run();
-    return result.meta.changes === 1 ? json({reference, start, modality}, 201) :
-      failure('این وقت دیگر آزاد نیست. لطفاً زمان دیگری انتخاب کنید.', 409);
+    const {status, error, redirect} = await beginCheckout(env, url, env.ZARINPAL_MODE === 'sandbox' && Boolean(await adminIdentity(request, env)), body);
+    return error ? failure(error, status) : json({redirect}, status);
+  }
+  if (path === '/api/admin/payments/reconcile') {
+    const result = await reconcilePayment(env, clean(body.reference), ctx);
+    if (result.state === 'invalid') return failure('پرداخت در انتظار تأیید پیدا نشد.', 404);
+    return json({state:result.state});
+  }
+  if (path === '/api/admin/sms/retry') {
+    if (!validId.test(clean(body.reference))) return failure('کد پیگیری معتبر نیست.');
+    await dispatchBookingSms(env, body.reference, true);
+    return json({ok:true});
   }
   if (path === '/api/admin/slots') {
     if (!Number.isSafeInteger(start) || start % MINUTE || start <= now || start > now + MAX_AHEAD) {
@@ -352,14 +385,18 @@ async function api(request, env, url) {
   if (path === '/api/admin/slots/remove') {
     if (!Number.isSafeInteger(start)) return failure('زمان معتبر نیست.');
     const result = await db.prepare(
-      'DELETE FROM slots WHERE starts_at = ? AND NOT EXISTS (SELECT 1 FROM bookings WHERE slot_start = ?)'
-    ).bind(start, start).run();
-    return result.meta.changes ? json({ok:true}) : failure('این زمان حذف نشد. ممکن است رزرو شده باشد.', 409);
+      `DELETE FROM slots WHERE starts_at = ? AND NOT EXISTS (SELECT 1 FROM bookings WHERE slot_start = ?)
+        AND NOT EXISTS (SELECT 1 FROM payments WHERE starts_at = ? AND state IN ('creating','pending') AND hold_until > ?)`
+    ).bind(start, start, start, now).run();
+    return result.meta.changes ? json({ok:true}) : failure('این زمان رزرو شده یا پرداخت آن در جریان است.', 409);
   }
   if (path === '/api/admin/bookings/cancel') {
     if (!validId.test(clean(body.reference))) return failure('کد پیگیری معتبر نیست.');
-    const result = await db.prepare('DELETE FROM bookings WHERE reference = ?').bind(body.reference).run();
-    return result.meta.changes ? json({ok:true}) : failure('این رزرو در تقویم موجود نیست.', 409);
+    const result = await db.prepare(`
+      DELETE FROM bookings WHERE reference = ?
+      AND NOT EXISTS (SELECT 1 FROM payments WHERE id = bookings.reference AND mode = 'live' AND state = 'paid')
+    `).bind(body.reference).run();
+    return result.meta.changes ? json({ok:true}) : failure('رزرو پیدا نشد یا پرداخت قطعی دارد و نیازمند رسیدگی مالی است.', 409);
   }
   if (path === '/api/admin/articles') {
     const title = clean(body.title);
@@ -380,10 +417,10 @@ async function api(request, env, url) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {
-      try { return await api(request, env, url); }
+      try { return await api(request, env, url, ctx); }
       catch { return failure('در حال حاضر انجام درخواست ممکن نیست. دوباره تلاش کنید.', 500); }
     }
     if (request.method !== 'GET' && request.method !== 'HEAD') return failure('روش درخواست پشتیبانی نمی‌شود.', 405);
@@ -395,7 +432,7 @@ export default {
           headers: {...responseHeaders, 'Content-Type':asset.type, 'Cache-Control':'public, max-age=3600'}
         });
       }
-      return await renderPage(request, env, url);
+      return await renderPage(request, env, url, ctx);
     } catch { return failure('در حال حاضر انجام درخواست ممکن نیست. دوباره تلاش کنید.', 503); }
   }
 };

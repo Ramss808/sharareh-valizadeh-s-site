@@ -77,23 +77,36 @@ async function bookingPage() {
         <fieldset><legend>وقت‌های آزاد</legend><div id="calendar">در حال دریافت وقت‌ها…</div><div class="calendar-times" id="calendar-times" aria-live="polite"></div></fieldset>
         <div id="contact" hidden>
           <label class="field">نام و نام خانوادگی<input name="name" required minlength="2" maxlength="100" autocomplete="name"></label>
-          <label class="field">شماره تماس<input name="phone" type="tel" required maxlength="26" dir="ltr" autocomplete="tel"></label>
+          <label class="field">شماره همراه ایرانی<input name="phone" type="tel" required maxlength="26" dir="ltr" autocomplete="tel"></label>
           <p class="note">نام و شماره شما برای هماهنگی جلسه در پنل مدیر ثبت می‌شود.</p>
-          <button class="btn" type="submit">ثبت نوبت</button>
+          <p id="checkout-fee" class="notice"></p>
+          <button class="btn" type="submit">ادامه و پرداخت با زرین‌پال</button>
         </div>
       </form>
       <div id="booking-status" class="notice" role="status" hidden></div>
     </div>
     <aside class="panel"><h2>پیش از رزرو</h2>
-      <p>در نسخه خصوصی، ثبت نوبت برای آزمایش در دسترس مدیر است.</p>
+      <p id="checkout-mode" hidden></p>
       <p>تاریخ‌ها شمسی و ساعت‌ها به وقت ایران هستند.</p>
-      <p>کد پیگیری را بعد از رزرو نگه دارید. هماهنگی نشانی یا شیوه برگزاری آنلاین با شماره تماس ثبت‌شده انجام می‌شود.</p>
+      <p>وقت هنگام پرداخت موقتاً نگه داشته می‌شود. نوبت پس از تأیید پرداخت قطعی می‌شود.</p>
     </aside>`;
   page.append(layout);
   const form = layout.querySelector('form');
   const calendar = layout.querySelector('#calendar');
   const contact = layout.querySelector('#contact');
   const status = layout.querySelector('#booking-status');
+  const mode = layout.querySelector('#checkout-mode');
+  const amount = layout.querySelector('#checkout-fee');
+  const checkout = await api('/checkout').catch(() => null);
+  if (!checkout?.enabled) notice(status, 'نوبت‌گیری پس از راه‌اندازی پرداخت فعال می‌شود.');
+  if (checkout?.enabled && checkout.sandbox) notice(mode, 'این پرداخت آزمایشی است و پیامکی ارسال نمی‌شود.');
+  function showFee() {
+    if (!checkout?.enabled) return;
+    const rial = checkout.amounts[form.elements.modality.value];
+    notice(amount, 'هزینه جلسه ' + new Intl.NumberFormat('fa-IR').format(rial / 10) + ' تومان');
+  }
+  showFee();
+  form.addEventListener('change', event => { if (event.target.name === 'modality') showFee(); });
 
   const times = layout.querySelector('#calendar-times');
   let visibleMonth = null;
@@ -122,6 +135,7 @@ async function bookingPage() {
           input.type = 'radio';
           input.name = 'slot';
           input.value = start;
+          input.disabled = !checkout?.enabled;
           input.addEventListener('change', () => { contact.hidden = false; });
           label.append(input, clock.format(start));
           hours.append(label);
@@ -150,18 +164,13 @@ async function bookingPage() {
     notice(status, '');
     try {
       const result = await api('/bookings', {...data, starts_at:Number(data.slot)});
-      form.hidden = true;
-      notice(status, 'نوبت ' + modalityLabel(result.modality) + ' ثبت شد. ' + dateTime(result.start));
-      const reference = element('p', 'کد پیگیری');
-      const code = element('bdi', result.reference);
-      code.dir = 'ltr';
-      status.append(reference, code);
-      status.tabIndex = -1;
-      status.focus();
+      location.assign(result.redirect);
+      return;
     } catch (error) {
       if (error.status === 409) await refresh();
       notice(status, error.message, true);
-    } finally { button.disabled = false; }
+      button.disabled = false;
+    }
   });
   await refresh();
 }
@@ -175,6 +184,10 @@ async function managePage() {
   let state;
   try {
     const {state:access} = await api('/admin/access');
+    if (access === 'access-denied') {
+      notice(status, 'این حساب در Cloudflare Access اجازه دسترسی به پنل را ندارد.', true);
+      return;
+    }
     if (access === 'sign-in') {
       page.append(link('ورود با حساب مدیر', '/signin-with-chatgpt?return_to=%2Fmanage', 'btn'));
       return;
@@ -248,12 +261,23 @@ async function managePage() {
         </div>
       </form>
       <ul class="list" id="article-list"></ul>
+    </section>
+    <section class="panel" id="payment-review" hidden><h2>پرداخت‌های نیازمند رسیدگی</h2>
+      <p>پرداخت تأیید شده است اما وقت قطعی نشده است. رسید درگاه و شماره مراجع برای پیگیری در دسترس‌اند.</p>
+      <ul class="list" id="payment-reviews"></ul>
+    </section>
+    <section class="panel" id="payment-pending" hidden><h2>پرداخت‌های در انتظار تأیید</h2>
+      <ul class="list" id="pending-list"></ul>
     </section>`;
   page.append(layout);
   const slotForm = layout.querySelector('#slot-form');
   const slotList = layout.querySelector('#slot-list');
   const articleForm = layout.querySelector('#article-form');
   const articleList = layout.querySelector('#article-list');
+  const reviewPanel = layout.querySelector('#payment-review');
+  const paymentReviews = layout.querySelector('#payment-reviews');
+  const pendingPanel = layout.querySelector('#payment-pending');
+  const pendingList = layout.querySelector('#pending-list');
   const newArticle = layout.querySelector('#new-article');
   const time = slotForm.elements.time;
   let adminDate = null;
@@ -286,10 +310,10 @@ async function managePage() {
     button.disabled = true;
     notice(status, '');
     try {
-      await action();
+      const result = await action();
       state = await api('/admin');
       render();
-      notice(status, message);
+      notice(status, typeof message === 'function' ? message(result) : message);
     } catch (error) { notice(status, error.message, true); }
     finally { button.disabled = false; }
   }
@@ -302,17 +326,61 @@ async function managePage() {
       const info = element('div');
       info.append(element('strong', dateTime(slot.starts_at)));
       if (slot.reference) {
-        info.append(element('p', slot.name + ' · ' + modalityLabel(slot.modality) + ' · رزروشده'));
+        const label = slot.mode === 'sandbox' ? 'رزرو آزمایشی' : 'رزرو قطعی';
+        info.append(element('p', slot.name + ' · ' + modalityLabel(slot.modality) + ' · ' + label));
         info.append(element('bdi', slot.phone), element('p', slot.reference, 'note'));
-      } else info.append(element('p', 'آزاد'));
-      const button = element('button', slot.reference ? 'لغو رزرو' : 'حذف وقت', 'btn secondary small');
-      button.addEventListener('click', () => {
-        if (!confirm(slot.reference ? 'رزرو لغو شود؟ این وقت دوباره آزاد می‌شود.' : 'این وقت آزاد حذف شود؟')) return;
-        mutate(button, () => slot.reference ? api('/admin/bookings/cancel', {reference:slot.reference}) :
-          api('/admin/slots/remove', {starts_at:slot.starts_at}), slot.reference ? 'رزرو لغو شد.' : 'وقت حذف شد.');
-      });
-      row.append(info, button);
+        if (slot.mode === 'live') {
+          info.append(element('p','رسید زرین‌پال: ' + slot.gateway_ref,'note'));
+          const statuses = {queued:'در صف',sending:'در حال ارسال',submitted:'تحویل به سرویس',failed:'خطای ارسال',uncertain:'نیازمند بررسی'};
+          const entries = state.sms.filter(item => item.booking_ref === slot.reference);
+          for (const {recipient,state:delivery} of entries) {
+            info.append(element('p', (recipient === 'customer' ? 'پیامک مراجع' : 'پیامک مدیر') + ' · ' + statuses[delivery], 'note'));
+          }
+          if (entries.some(item => item.state === 'failed' || item.state === 'queued')) {
+            const retry = element('button','بررسی و تلاش دوباره پیامک','btn secondary small');
+            retry.addEventListener('click', () => mutate(retry, () => api('/admin/sms/retry', {reference:slot.reference}), 'وضعیت ارسال پیامک به‌روز شد.'));
+            info.append(retry);
+          }
+          info.append(element('p','لغو این رزرو از مسیر رسیدگی مالی انجام می‌شود.','note'));
+        }
+      } else info.append(element('p', slot.held ? 'در انتظار پرداخت' : 'آزاد'));
+      row.append(info);
+      if (!slot.held && slot.mode !== 'live') {
+        const button = element('button', slot.reference ? 'لغو رزرو' : 'حذف وقت', 'btn secondary small');
+        button.addEventListener('click', () => {
+          if (!confirm(slot.reference ? 'رزرو لغو شود؟ این وقت دوباره آزاد می‌شود.' : 'این وقت آزاد حذف شود؟')) return;
+          mutate(button, () => slot.reference ? api('/admin/bookings/cancel', {reference:slot.reference}) :
+            api('/admin/slots/remove', {starts_at:slot.starts_at}), slot.reference ? 'رزرو لغو شد.' : 'وقت حذف شد.');
+        });
+        row.append(button);
+      }
       slotList.append(row);
+    }
+    reviewPanel.hidden = !state.reviews.length;
+    paymentReviews.replaceChildren();
+    for (const payment of state.reviews) {
+      const row = element('li');
+      const info = element('div');
+      info.append(element('strong', dateTime(payment.starts_at)), element('p', payment.name), element('bdi',payment.phone),
+        element('p','کد پیگیری: ' + payment.id,'note'),
+        element('p','رسید زرین‌پال: ' + payment.gateway_ref,'note'),
+        element('p','مبلغ: ' + new Intl.NumberFormat('fa-IR').format(payment.amount_rial / 10) + ' تومان','note'));
+      row.append(info);
+      paymentReviews.append(row);
+    }
+    pendingPanel.hidden = !state.pending.length;
+    pendingList.replaceChildren();
+    for (const payment of state.pending) {
+      const row = element('li');
+      const info = element('div');
+      info.append(element('strong', dateTime(payment.starts_at)), element('p', payment.id, 'note'));
+      if (payment.mode === 'sandbox') info.append(element('p','آزمایشی','note'));
+      if (payment.hold_until <= Date.now()) info.append(element('p','مهلت نگه‌داری وقت تمام شده است.','note'));
+      const verify = element('button','استعلام از زرین‌پال','btn secondary small');
+      verify.addEventListener('click', () => mutate(verify, () => api('/admin/payments/reconcile', {reference:payment.id}), result =>
+        ({paid:'پرداخت و نوبت تأیید شد.',review:'پرداخت تأیید شد و به بخش رسیدگی منتقل شد.',pending:'زرین‌پال هنوز پرداخت را تأیید نکرده است.'})[result.state]));
+      row.append(info,verify);
+      pendingList.append(row);
     }
     articleList.replaceChildren();
     if (!state.articles.length) articleList.append(element('li','هنوز مطلبی از پنل وارد نشده است.'));

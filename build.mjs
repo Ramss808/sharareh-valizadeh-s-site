@@ -25,7 +25,13 @@ assets['/'].data = Buffer.from(hasPortrait ? page.replace('<!-- hero-portrait --
 
 await mkdir('dist/server', {recursive:true});
 await mkdir('dist/.openai', {recursive:true});
+const adminAccess = (await readFile('access.js','utf8')).replace(/^export /gm, '');
+const checkout = (await readFile('checkout.js','utf8')).replace(/^export /gm, '');
 const worker = (await readFile('worker.js','utf8')).replace(
+  /^import \{ .* \} from '\.\/checkout\.js';/m, () => checkout
+).replace(
+  /^import \{ standaloneAdmin \} from '\.\/access\.js';/m, () => adminAccess
+).replace(
   "import { assets } from './assets.generated.js';", 'const assets = ' + JSON.stringify(assets) + ';'
 );
 await writeFile('dist/server/index.js', worker);
