@@ -3,6 +3,8 @@ import { beginCheckout, checkoutConfig, completeCheckout, dispatchBookingSms, re
 import { assets } from './assets.generated.js';
 
 const MINUTE = 60_000;
+const receiptDate = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {timeZone:'Asia/Tehran', dateStyle:'full', timeStyle:'short'});
+const receiptNumber = new Intl.NumberFormat('fa-IR');
 const MAX_AHEAD = 90 * 24 * 60 * MINUTE;
 const samples = [
   {
@@ -246,7 +248,9 @@ async function renderPage(request, env, url, ctx) {
       invalid:'درخواست پرداخت پیدا نشد.'
     };
     const reference = result.id ? '<p>کد پیگیری <bdi dir="ltr">' + htmlEscape(result.id) + '</bdi></p>' : '';
-    main = '<section class="wrap page"><h1>نتیجه پرداخت</h1><p>' + messages[result.state] + '</p>' + reference +
+    const appointment = result.state === 'paid' ? '<p class="notice"><strong>' + htmlEscape(receiptDate.format(result.startsAt)) +
+      '</strong><br>' + htmlEscape(serviceFor(result.modality).label + ' · ' + receiptNumber.format(result.duration) + ' دقیقه') + '</p>' : '';
+    main = '<section class="wrap page"><h1>نتیجه پرداخت</h1><p>' + messages[result.state] + '</p>' + appointment + reference +
       (result.state === 'pending' ? '<p><a class="quiet" href="' + htmlEscape(url.pathname + url.search) + '">بررسی دوباره پرداخت</a></p>' : '') +
       '<a class="quiet" href="/booking">بازگشت به تقویم</a></section>';
   } else if (path === '/articles') {
@@ -335,7 +339,7 @@ async function api(request, env, url, ctx) {
     if (path === '/api/admin') {
       if (!await isAdmin(request, env)) return failure('برای دسترسی، پنل را با رمز باز کنید.', 403);
       const now = Date.now();
-      const [slots, articles, reviews, sms, pending] = await db.batch([
+      const [slots, articles, reviews, sms, pending, bookingsReady] = await db.batch([
         db.prepare(`
           SELECT s.starts_at,s.length_minutes,b.duration_minutes,b.modality,b.name,b.phone,b.reference,p.mode,p.gateway_ref,
             EXISTS (SELECT 1 FROM payments AS hold WHERE hold.starts_at = s.starts_at
@@ -348,9 +352,16 @@ async function api(request, env, url, ctx) {
         db.prepare("SELECT id,starts_at,name,phone,amount_rial,gateway_ref FROM payments WHERE state = 'review' AND mode = 'live' ORDER BY created_at DESC"),
         db.prepare("SELECT booking_ref,recipient,CASE WHEN state = 'sending' AND updated_at < ? THEN 'uncertain' ELSE state END AS state FROM booking_sms")
           .bind(now - MINUTE),
-        db.prepare("SELECT id,starts_at,amount_rial,mode,hold_until FROM payments WHERE state = 'pending' ORDER BY created_at DESC LIMIT 50")
+        db.prepare("SELECT id,starts_at,amount_rial,mode,hold_until FROM payments WHERE state = 'pending' ORDER BY created_at DESC LIMIT 50"),
+        db.prepare(`
+          SELECT COUNT(*) AS available45, COALESCE(SUM(CASE WHEN ${availableSlot('60','?1')} THEN 1 ELSE 0 END),0) AS available60
+          FROM slots AS s
+          WHERE s.starts_at > ?1 AND s.starts_at <= ?2 AND ${availableSlot('45','?1')}
+        `).bind(now, now + MAX_AHEAD)
       ]);
-      return json({slots:slots.results, articles:articles.results, reviews:reviews.results, sms:sms.results, pending:pending.results});
+      const {enabled,sandbox} = checkoutConfig(env, url.origin, true);
+      const readiness = {enabled,sandbox,...bookingsReady.results[0]};
+      return json({slots:slots.results, articles:articles.results, reviews:reviews.results, sms:sms.results, pending:pending.results,readiness});
     }
     return failure('صفحه پیدا نشد.', 404);
   }

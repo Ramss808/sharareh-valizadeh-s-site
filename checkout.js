@@ -162,7 +162,7 @@ export async function completeCheckout(env, url, ctx) {
   if (!payment || !['pending','paid','review'].includes(payment.state)) return {state:'invalid'};
   if (payment.state === 'paid') {
     if (payment.mode === 'live') ctx.waitUntil(dispatchBookingSms(env, id));
-    return {state:'paid', id, mode:payment.mode};
+    return confirmedAppointment(payment);
   }
   if (payment.state === 'review') return {state:'review', id};
   if (url.searchParams.get('Status') !== 'OK') return {state:'cancelled'};
@@ -174,6 +174,11 @@ export async function reconcilePayment(env, id, ctx) {
   if (!uuid.test(id ?? '')) return {state:'invalid'};
   const payment = await env.DB.prepare("SELECT * FROM payments WHERE id = ? AND state = 'pending'").bind(id).first();
   return payment ? verifyPayment(env, payment, ctx) : {state:'invalid'};
+}
+
+function confirmedAppointment(payment) {
+  return {state:'paid', id:payment.id, mode:payment.mode,
+    startsAt:payment.starts_at, modality:payment.modality, duration:payment.duration_minutes};
 }
 
 async function verifyPayment(env, payment, ctx) {
@@ -217,5 +222,5 @@ async function verifyPayment(env, payment, ctx) {
   const results = await db.batch([...statements, db.prepare('SELECT state FROM payments WHERE id = ?').bind(id)]);
   const state = results.at(-1).results[0].state;
   if (state === 'paid' && payment.mode === 'live') ctx.waitUntil(dispatchBookingSms(env, id));
-  return {state,id,mode:payment.mode};
+  return state === 'paid' ? confirmedAppointment(payment) : {state,id};
 }
