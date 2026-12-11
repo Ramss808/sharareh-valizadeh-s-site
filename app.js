@@ -84,7 +84,7 @@ async function bookingPage() {
     <div class="panel">
       <form id="booking-form">
         <fieldset id="service-fieldset"><legend>نوع جلسه</legend><div class="service-options" id="service-options"></div></fieldset>
-        <fieldset id="availability-fieldset"><legend>روز و ساعت</legend><p id="calendar-status" class="note" role="status">در حال دریافت وقت‌ها…</p><div id="calendar"></div><div class="calendar-times" id="calendar-times" aria-live="polite"></div></fieldset>
+        <fieldset id="availability-fieldset"><legend>روز و ساعت</legend><p id="calendar-status" class="note" role="status">در حال دریافت وقت‌ها…</p><div id="calendar"></div><div class="calendar-times" id="calendar-times" hidden></div></fieldset>
         <section id="selected-appointment" hidden aria-label="خلاصه نوبت">
           <div class="notice">
             <strong id="checkout-time"></strong>
@@ -102,7 +102,7 @@ async function bookingPage() {
     </div>
     <aside class="panel"><h2>پیش از رزرو</h2>
       <p id="checkout-mode" hidden></p>
-      <p>تاریخ‌ها شمسی و ساعت‌ها به وقت ایران هستند. هر بازه در تقویم مشترک فقط برای یک جلسه قابل رزرو است.</p>
+      <p>تاریخ‌ها شمسی و ساعت‌ها به وقت ایران هستند. ساعت شروع هر روز از ۸:۰۰ تا ۲۲:۰۰ است. هر نوبت یک ساعت کامل از تقویم مشترک را می‌گیرد.</p>
       <p>وقت هنگام پرداخت موقتاً نگه داشته می‌شود. نوبت پس از تأیید پرداخت قطعی می‌شود.</p>
     </aside>`;
   page.append(layout);
@@ -158,7 +158,9 @@ async function bookingPage() {
     const requestId = ++refreshId;
     const modality = form.elements.modality.value;
     notice(calendarStatus, 'در حال دریافت وقت‌ها…');
+    calendar.hidden = false;
     calendar.replaceChildren();
+    times.hidden = true;
     times.replaceChildren();
     summary.hidden = true;
     try {
@@ -171,11 +173,29 @@ async function bookingPage() {
         available.get(date).push(starts_at);
       }
 
-      function selectDate(date) {
+      function selectDate(date, focus = true) {
         previousDate = date;
         visibleMonth = date;
         summary.hidden = true;
-        times.replaceChildren(element('h3', day.format(date)));
+        calendar.hidden = true;
+        calendarStatus.hidden = true;
+        times.hidden = false;
+        const heading = element('h3', day.format(date));
+        heading.tabIndex = -1;
+        const back = element('button', 'تغییر روز', 'btn secondary small');
+        back.type = 'button';
+        back.addEventListener('click', () => {
+          previousDate = null;
+          times.hidden = true;
+          times.replaceChildren();
+          summary.hidden = true;
+          calendar.hidden = false;
+          notice(calendarStatus, 'یکی از روزهای دارای وقت آزاد را انتخاب کنید.');
+          calendar.querySelector('[aria-pressed="true"]')?.focus();
+        });
+        const bar = element('div', '', 'calendar-header');
+        bar.append(heading, back);
+        times.replaceChildren(bar, element('p', 'ساعت آزاد را انتخاب کنید.', 'note'));
         const hours = element('div', '', 'choices');
         for (const start of available.get(date) ?? []) {
           const label = element('label', '', 'choice');
@@ -189,13 +209,14 @@ async function bookingPage() {
           hours.append(label);
         }
         times.append(hours);
+        if (focus) heading.focus();
       }
 
       const selected = available.has(previousDate) ? previousDate : null;
       calendarView = mountCalendar(calendar, {available, selected, initialMonth:calendarView?.month ?? visibleMonth ?? slots[0]?.starts_at, onSelect:selectDate});
       notice(calendarStatus, slots.length ? 'یکی از روزهای دارای وقت آزاد را انتخاب کنید.' :
         'برای این نوع جلسه هنوز وقت آزادی در تقویم نیست.');
-      if (selected !== null) selectDate(selected);
+      if (selected !== null) selectDate(selected, false);
     } catch (error) {
       if (requestId === refreshId) notice(calendarStatus, error.message, true);
     }
@@ -303,7 +324,13 @@ async function managePage() {
       <form id="slot-form">
         <fieldset><legend>تاریخ شمسی جلسه</legend><div id="admin-calendar"></div></fieldset>
         <label class="field">ساعت شروع به وقت ایران
-          <input name="time" type="time" required dir="ltr">
+          <select name="time" required>
+            <option value="">انتخاب ساعت</option>
+            ${Array.from({length:15}, (_, index) => {
+              const hour = index + 8;
+              return '<option value="' + hour + '">' + faNumber.format(hour) + ':۰۰</option>';
+            }).join('')}
+          </select>
         </label>
         <label class="field">حداکثر مدت قابل رزرو از این ساعت
           <select name="length_minutes">
@@ -312,9 +339,14 @@ async function managePage() {
           </select>
         </label>
         <p class="note" id="persian-date">روز و ساعت شروع را انتخاب کنید.</p>
-        <button class="btn small" type="submit">افزودن وقت آزاد</button>
+        <div class="choices">
+          <button class="btn small" type="submit" value="capacity">ثبت مدت قابل رزرو</button>
+          <button class="btn small secondary" type="submit" value="close">بستن این ساعت</button>
+        </div>
       </form>
       <ul class="list" id="slot-list"></ul>
+      <h3>ساعت‌های بسته</h3>
+      <ul class="list" id="closed-slots"></ul>
     </section>
     <section class="panel"><h2>نوشتن مطلب</h2>
       <form id="article-form">
@@ -340,6 +372,7 @@ async function managePage() {
   page.append(layout);
   const slotForm = layout.querySelector('#slot-form');
   const slotList = layout.querySelector('#slot-list');
+  const closedSlots = layout.querySelector('#closed-slots');
   const articleForm = layout.querySelector('#article-form');
   const articleList = layout.querySelector('#article-list');
   const reviewPanel = layout.querySelector('#payment-review');
@@ -357,8 +390,7 @@ async function managePage() {
 
   function selectedStart() {
     if (adminDate === null || !time.value) return NaN;
-    const [hours, minutes] = time.value.split(':').map(Number);
-    return adminDate + hours * 3_600_000 + minutes * 60_000;
+    return adminDate + Number(time.value) * 3_600_000;
   }
 
   function datePreview() {
@@ -395,11 +427,22 @@ async function managePage() {
       element('p', enabled ? (sandbox ? 'درگاه در حالت آزمایشی است.' : 'درگاه برای رزرو واقعی فعال است.') :
         'درگاه پرداخت هنوز برای رزرو فعال نیست.'),
       element('p', available45 ? 'وقت‌های آزاد: جلسه فردی ' + faNumber.format(available45) + ' · زوج حضوری ' +
-        faNumber.format(available60) : 'ابتدا روز و ساعت‌های آزاد را در تقویم وارد کنید.')
+        faNumber.format(available60) : 'در بازه فعلی ساعت آزادی وجود ندارد.')
     );
+    closedSlots.replaceChildren();
+    const closedStarts = new Set(state.closed.map(item => item.starts_at));
+    for (const start of closedStarts) {
+      const row = element('li');
+      const reopen = element('button', 'باز کردن ساعت', 'btn secondary small');
+      reopen.addEventListener('click', () => mutate(reopen, () => api('/admin/slots/reopen', {starts_at:start}), 'ساعت به تقویم برگشت.'));
+      row.append(element('strong', dateTime(start)), reopen);
+      closedSlots.append(row);
+    }
+    if (!closedStarts.size) closedSlots.append(element('li', 'هیچ ساعتی دستی بسته نشده است.'));
     slotList.replaceChildren();
-    if (!state.slots.length) slotList.append(element('li', 'هنوز وقت یا رزروی ثبت نشده است.'));
+    if (!state.slots.some(slot => !closedStarts.has(slot.starts_at))) slotList.append(element('li', 'هنوز رزرو یا ساعت با تنظیم اختصاصی ثبت نشده است.'));
     for (const slot of state.slots) {
+      if (closedStarts.has(slot.starts_at)) continue;
       const row = element('li');
       const info = element('div');
       info.append(element('strong', dateTime(slot.starts_at)));
@@ -424,11 +467,11 @@ async function managePage() {
       } else info.append(element('p', (slot.held ? 'در انتظار پرداخت' : 'زمان شروع') + ' · حداکثر ' + durationLabel(slot.length_minutes)));
       row.append(info);
       if (!slot.held && slot.mode !== 'live') {
-        const button = element('button', slot.reference ? 'لغو رزرو' : 'حذف وقت', 'btn secondary small');
+        const button = element('button', slot.reference ? 'لغو رزرو' : 'بستن ساعت', 'btn secondary small');
         button.addEventListener('click', () => {
-          if (!confirm(slot.reference ? 'رزرو لغو شود؟ این وقت دوباره آزاد می‌شود.' : 'این وقت آزاد حذف شود؟')) return;
+          if (!confirm(slot.reference ? 'رزرو لغو شود؟ این وقت دوباره آزاد می‌شود.' : 'این ساعت از دسترس مراجعان خارج شود؟')) return;
           mutate(button, () => slot.reference ? api('/admin/bookings/cancel', {reference:slot.reference}) :
-            api('/admin/slots/remove', {starts_at:slot.starts_at}), slot.reference ? 'رزرو لغو شد.' : 'وقت حذف شد.');
+            api('/admin/slots/remove', {starts_at:slot.starts_at}), slot.reference ? 'رزرو لغو شد.' : 'ساعت بسته شد.');
         });
         row.append(button);
       }
@@ -483,11 +526,11 @@ async function managePage() {
       notice(status, 'روز و ساعت شروع را انتخاب کنید.', true);
       return;
     }
-    mutate(event.submitter, async () => {
-      await api('/admin/slots', {starts_at, length_minutes:Number(length.value)});
-      slotForm.reset();
-      datePreview();
-    }, 'وقت آزاد به تقویم اضافه شد.');
+    const close = event.submitter.value === 'close';
+    mutate(event.submitter, () => close ? api('/admin/slots/remove', {starts_at}) :
+      api('/admin/slots', {starts_at, length_minutes:Number(length.value)}),
+      close ? 'ساعت بسته شد.' : 'مدت قابل رزرو ثبت شد.');
+
   });
   articleForm.addEventListener('submit', event => {
     event.preventDefault();

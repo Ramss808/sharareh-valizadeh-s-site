@@ -17,20 +17,49 @@ export function serviceFor(key) {
   return typeof key === 'string' && Object.hasOwn(services, key) ? services[key] : null;
 }
 
-// Apply the same half-open interval check when listing, holding, or confirming a time.
+const hour = 60 * minute;
+const dayMs = 24 * hour;
+const iranOffset = 210 * minute;
+const firstStart = 8;
+const lastStart = 22;
+export const scheduleHorizon = 90 * dayMs;
+
+export function isScheduledStart(start, now) {
+  if (!Number.isSafeInteger(start) || start <= now || start > now + scheduleHorizon) return false;
+  const iranHour = ((start + iranOffset) % dayMs) / hour;
+  return Number.isInteger(iranHour) && iranHour >= firstStart && iranHour <= lastStart;
+}
+
+// Materialized starts retain any manager-set limits; other starts follow the hourly schedule.
+export function scheduledSlots(now) {
+  return `
+    WITH RECURSIVE days(day_start) AS (
+      SELECT (CAST((${now} + ${iranOffset}) / ${dayMs} AS INTEGER) * ${dayMs}) - ${iranOffset}
+      UNION ALL SELECT day_start + ${dayMs} FROM days WHERE day_start + ${dayMs} <= ${now} + ${scheduleHorizon}
+    ), hours(hour_of_day) AS (
+      VALUES (${firstStart}) UNION ALL SELECT hour_of_day + 1 FROM hours WHERE hour_of_day < ${lastStart}
+    ), candidates AS (
+      SELECT days.day_start + hours.hour_of_day * ${hour} AS starts_at FROM days CROSS JOIN hours
+    ), planned_slots AS (
+      SELECT c.starts_at, COALESCE(configured.length_minutes, 60) AS length_minutes
+      FROM candidates AS c LEFT JOIN slots AS configured ON configured.starts_at = c.starts_at
+      WHERE c.starts_at > ${now} AND c.starts_at <= ${now} + ${scheduleHorizon}
+    )`;
+}
+
+// Keep the service length for the receipt, but reserve the full hour on the calendar.
 export function availableSlot(duration, now, paymentId = 'NULL') {
   return `
     s.length_minutes >= ${duration}
+    AND NOT EXISTS (SELECT 1 FROM closed_slots AS closed WHERE closed.starts_at = s.starts_at)
     AND NOT EXISTS (
       SELECT 1 FROM bookings AS b WHERE
-        b.slot_start > s.starts_at - 3600000 AND b.slot_start < s.starts_at + ${duration} * 60000
-        AND b.slot_start + b.duration_minutes * 60000 > s.starts_at
+        b.slot_start > s.starts_at - ${hour} AND b.slot_start < s.starts_at + ${hour}
     )
     AND NOT EXISTS (
       SELECT 1 FROM payments AS active WHERE active.state IN ('creating','pending') AND active.hold_until > ${now}
         AND active.id IS NOT ${paymentId}
-        AND active.starts_at > s.starts_at - 3600000 AND active.starts_at < s.starts_at + ${duration} * 60000
-        AND active.starts_at + active.duration_minutes * 60000 > s.starts_at
+        AND active.starts_at > s.starts_at - ${hour} AND active.starts_at < s.starts_at + ${hour}
     )`;
 }
 const appointmentDate = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
@@ -76,7 +105,7 @@ export async function beginCheckout(env, url, isOwner, body) {
   const phone = iranMobile(body.phone);
   const service = serviceFor(modality);
   const now = Date.now();
-  if (!Number.isSafeInteger(starts_at) || starts_at <= now || !service ||
+  if (!isScheduledStart(starts_at, now) || !service ||
       !phone || name.length < 2 || name.length > 100) {
     return {status:400,error:'زمان، نوع جلسه، نام و شماره همراه ایرانی را بررسی کنید.'};
   }
@@ -85,12 +114,19 @@ export async function beginCheckout(env, url, isOwner, body) {
   const id = crypto.randomUUID();
   const mode = env.ZARINPAL_MODE;
   const db = env.DB;
-  const held = await db.prepare(`
+  const [, held] = await db.batch([
+    db.prepare(`
+      INSERT INTO slots (starts_at,length_minutes)
+      SELECT ?1,60 WHERE NOT EXISTS (SELECT 1 FROM closed_slots WHERE starts_at = ?1)
+      ON CONFLICT(starts_at) DO NOTHING
+    `).bind(starts_at),
+    db.prepare(`
     INSERT INTO payments (id,starts_at,modality,name,phone,amount_rial,mode,state,created_at,hold_until,duration_minutes)
     SELECT ?1,s.starts_at,?2,?3,?4,?5,?6,'creating',?7,?8,?9 FROM slots AS s
     WHERE s.starts_at = ?10 AND s.starts_at > ?7 AND ${availableSlot('?9', '?7')}
   `).bind(id, modality, name, phone, amount, mode, now, Math.min(now + holdLength, starts_at),
-    minutes, starts_at).run();
+    minutes, starts_at)
+  ]);
   if (!held.meta.changes) return {status:409,error:'این وقت دیگر آزاد نیست. زمان دیگری انتخاب کنید.'};
 
   const callback = new URL('/booking/return', url.origin);

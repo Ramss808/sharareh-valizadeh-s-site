@@ -1,11 +1,10 @@
 import { standaloneAdmin } from './access.js';
-import { beginCheckout, checkoutConfig, completeCheckout, dispatchBookingSms, reconcilePayment, availableSlot, serviceFor } from './checkout.js';
+import { beginCheckout, checkoutConfig, completeCheckout, dispatchBookingSms, reconcilePayment, availableSlot, serviceFor, isScheduledStart, scheduledSlots } from './checkout.js';
 import { assets } from './assets.generated.js';
 
 const MINUTE = 60_000;
 const receiptDate = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {timeZone:'Asia/Tehran', dateStyle:'full', timeStyle:'short'});
 const receiptNumber = new Intl.NumberFormat('fa-IR');
-const MAX_AHEAD = 90 * 24 * 60 * MINUTE;
 const samples = [
   {
     id: 'first-session', category: 'آشنایی با مشاوره', title: 'در جلسه اول مشاوره چه می‌گذرد؟',
@@ -318,10 +317,10 @@ async function api(request, env, url, ctx) {
       if (!service) return failure('نوع جلسه معتبر نیست.');
       const now = Date.now();
       const {results} = await db.prepare(`
-        SELECT s.starts_at FROM slots AS s
-        WHERE s.starts_at > ?1 AND s.starts_at <= ?2 AND ${availableSlot('?3', '?1')}
+        ${scheduledSlots('?1')}
+        SELECT s.starts_at FROM planned_slots AS s WHERE ${availableSlot('?2', '?1')}
         ORDER BY s.starts_at
-      `).bind(now, now + MAX_AHEAD, service.minutes).all();
+      `).bind(now, service.minutes).all();
       return json(results);
     }
     if (path === '/api/checkout') return json(checkoutConfig(env, url.origin, env.ZARINPAL_MODE === 'sandbox' && Boolean(await adminIdentity(request, env))));
@@ -339,7 +338,7 @@ async function api(request, env, url, ctx) {
     if (path === '/api/admin') {
       if (!await isAdmin(request, env)) return failure('برای دسترسی، پنل را با رمز باز کنید.', 403);
       const now = Date.now();
-      const [slots, articles, reviews, sms, pending, bookingsReady] = await db.batch([
+      const [slots, articles, reviews, sms, pending, bookingsReady, closed] = await db.batch([
         db.prepare(`
           SELECT s.starts_at,s.length_minutes,b.duration_minutes,b.modality,b.name,b.phone,b.reference,p.mode,p.gateway_ref,
             EXISTS (SELECT 1 FROM payments AS hold WHERE hold.starts_at = s.starts_at
@@ -354,14 +353,15 @@ async function api(request, env, url, ctx) {
           .bind(now - MINUTE),
         db.prepare("SELECT id,starts_at,amount_rial,mode,hold_until FROM payments WHERE state = 'pending' ORDER BY created_at DESC LIMIT 50"),
         db.prepare(`
+          ${scheduledSlots('?1')}
           SELECT COUNT(*) AS available45, COALESCE(SUM(CASE WHEN ${availableSlot('60','?1')} THEN 1 ELSE 0 END),0) AS available60
-          FROM slots AS s
-          WHERE s.starts_at > ?1 AND s.starts_at <= ?2 AND ${availableSlot('45','?1')}
-        `).bind(now, now + MAX_AHEAD)
+          FROM planned_slots AS s WHERE ${availableSlot('45','?1')}
+        `).bind(now),
+        db.prepare('SELECT starts_at FROM closed_slots WHERE starts_at > ? ORDER BY starts_at').bind(now)
       ]);
       const {enabled,sandbox} = checkoutConfig(env, url.origin, true);
       const readiness = {enabled,sandbox,...bookingsReady.results[0]};
-      return json({slots:slots.results, articles:articles.results, reviews:reviews.results, sms:sms.results, pending:pending.results,readiness});
+      return json({slots:slots.results, articles:articles.results, reviews:reviews.results, sms:sms.results, pending:pending.results,closed:closed.results,readiness});
     }
     return failure('صفحه پیدا نشد.', 404);
   }
@@ -394,22 +394,31 @@ async function api(request, env, url, ctx) {
   }
   if (path === '/api/admin/slots') {
     const length = body.length_minutes ?? 60;
-    if (![45,60].includes(length) || !Number.isSafeInteger(start) || start % MINUTE || start <= now || start > now + MAX_AHEAD) {
-      return failure('یک زمان معتبر تا ۹۰ روز آینده انتخاب کنید.');
+    if (![45,60].includes(length) || !isScheduledStart(start, now)) {
+      return failure('یک ساعت شروع بین ۸:۰۰ تا ۲۲:۰۰ در ۹۰ روز آینده انتخاب کنید.');
     }
-    const result = await db.prepare(
-      'INSERT INTO slots (starts_at,length_minutes) VALUES (?,?) ON CONFLICT(starts_at) DO NOTHING'
-    ).bind(start, length).run();
-    return result.meta.changes === 1 ? json({ok:true}, 201) :
-      failure('این ساعت شروع قبلاً در تقویم ثبت شده است.', 409);
+    const result = await db.prepare(`
+      INSERT INTO slots (starts_at,length_minutes)
+      SELECT ?1,?2 WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE slot_start = ?1)
+        AND NOT EXISTS (SELECT 1 FROM payments WHERE starts_at = ?1 AND state IN ('creating','pending') AND hold_until > ?3)
+      ON CONFLICT(starts_at) DO UPDATE SET length_minutes = excluded.length_minutes
+    `).bind(start, length, now).run();
+    return result.meta.changes ? json({ok:true}) : failure('این زمان رزرو شده یا پرداخت آن در جریان است.', 409);
   }
   if (path === '/api/admin/slots/remove') {
-    if (!Number.isSafeInteger(start)) return failure('زمان معتبر نیست.');
-    const result = await db.prepare(
-      `DELETE FROM slots WHERE starts_at = ? AND NOT EXISTS (SELECT 1 FROM bookings WHERE slot_start = ?)
-        AND NOT EXISTS (SELECT 1 FROM payments WHERE starts_at = ? AND state IN ('creating','pending') AND hold_until > ?)`
-    ).bind(start, start, start, now).run();
-    return result.meta.changes ? json({ok:true}) : failure('این زمان رزرو شده یا پرداخت آن در جریان است.', 409);
+    if (!isScheduledStart(start, now)) return failure('یک ساعت شروع معتبر انتخاب کنید.');
+    const result = await db.prepare(`
+      INSERT INTO closed_slots (starts_at)
+      SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE slot_start = ?1)
+        AND NOT EXISTS (SELECT 1 FROM payments WHERE starts_at = ?1 AND state IN ('creating','pending') AND hold_until > ?2)
+      ON CONFLICT(starts_at) DO NOTHING
+    `).bind(start, now).run();
+    return result.meta.changes ? json({ok:true}) : failure('این ساعت بسته است، رزرو شده یا پرداخت آن در جریان است.', 409);
+  }
+  if (path === '/api/admin/slots/reopen') {
+    if (!isScheduledStart(start, now)) return failure('یک ساعت شروع معتبر انتخاب کنید.');
+    await db.prepare('DELETE FROM closed_slots WHERE starts_at = ?').bind(start).run();
+    return json({ok:true});
   }
   if (path === '/api/admin/bookings/cancel') {
     if (!validId.test(clean(body.reference))) return failure('کد پیگیری معتبر نیست.');
