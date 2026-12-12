@@ -1,0 +1,11 @@
+{
+  "name": "sharareh-valizadeh",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "^22.13.0 || ^24.0.0" },
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node parspack/server.mjs"
+  }
+}

@@ -1,19 +1,16 @@
 const timeZone = 'Asia/Tehran';
 const dayLength = 86_400_000;
 const minOffset = 210 * 60_000;
-const months = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {timeZone, month:'long', year:'numeric'});
-const partsFormat = new Intl.DateTimeFormat('en-US-u-ca-persian', {timeZone, day:'numeric', month:'numeric', year:'numeric'});
-const longDay = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {timeZone, dateStyle:'full'});
-const numbers = new Intl.NumberFormat('fa-IR');
+
 
 export function iranDay(timestamp) {
   return Math.floor((timestamp + minOffset) / dayLength) * dayLength - minOffset;
 }
 
-function monthlyBounds(timestamp) {
+function monthlyBounds(timestamp, partsFormat, months) {
   const part = partsFormat.formatToParts(timestamp).find(entry => entry.type === 'day');
   const first = iranDay(timestamp) - (Number(part.value) - 1) * dayLength;
-  let next = first + 29 * dayLength;
+  let next = first + 28 * dayLength;
   while (months.format(next) === months.format(first)) next += dayLength;
   return {first,next};
 }
@@ -26,17 +23,25 @@ function button(label, className) {
   return node;
 }
 
-export function mountCalendar(container, {onSelect, available = null, now = Date.now(), selected = null, initialMonth = null}) {
+export function mountCalendar(container, {onSelect, locale = 'fa', available = null, now = Date.now(), selected = null, initialMonth = null}) {
+  const language = locale === 'en' ? 'en-US' : 'fa-IR-u-ca-persian';
+  const months = new Intl.DateTimeFormat(language,{timeZone,month:'long',year:'numeric'});
+  const partsFormat = new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'en-US-u-ca-persian',
+    {timeZone,day:'numeric',month:'numeric',year:'numeric'});
+  const longDay = new Intl.DateTimeFormat(language,{timeZone,dateStyle:'full'});
+  const numbers = new Intl.NumberFormat(language);
+  const weekdays = locale === 'en' ? [['Sat','Saturday'],['Sun','Sunday'],['Mon','Monday'],['Tue','Tuesday'],['Wed','Wednesday'],['Thu','Thursday'],['Fri','Friday']] :
+    [['ش','شنبه'],['ی','یکشنبه'],['د','دوشنبه'],['س','سه‌شنبه'],['چ','چهارشنبه'],['پ','پنجشنبه'],['ج','جمعه']];
   const today = iranDay(now);
   const last = iranDay(now + 90 * dayLength);
-  let month = monthlyBounds(initialMonth ?? selected ?? today);
+  let month = monthlyBounds(initialMonth ?? selected ?? today,partsFormat,months);
   return render();
 
   function render(focus = null) {
     const header = document.createElement('div');
     header.className = 'calendar-header';
-    const prev = button('ماه قبل', 'btn secondary small');
-    const next = button('ماه بعد', 'btn secondary small');
+    const prev = button(locale === 'en' ? 'Previous month' : 'ماه قبل', 'btn secondary small');
+    const next = button(locale === 'en' ? 'Next month' : 'ماه بعد', 'btn secondary small');
     prev.disabled = month.first <= today;
     next.disabled = month.next > last;
     const caption = document.createElement('strong');
@@ -45,7 +50,7 @@ export function mountCalendar(container, {onSelect, available = null, now = Date
     header.append(prev, caption, next);
     const grid = document.createElement('div');
     grid.className = 'calendar-grid';
-    for (const [short, full] of [['ش','شنبه'],['ی','یکشنبه'],['د','دوشنبه'],['س','سه‌شنبه'],['چ','چهارشنبه'],['پ','پنجشنبه'],['ج','جمعه']]) {
+    for (const [short, full] of weekdays) {
       const label = document.createElement('abbr');
       label.title = full;
       label.textContent = short;
@@ -67,8 +72,8 @@ export function mountCalendar(container, {onSelect, available = null, now = Date
       });
       grid.append(cell);
     }
-    prev.addEventListener('click', () => { month = monthlyBounds(month.first - dayLength); render('prev'); });
-    next.addEventListener('click', () => { month = monthlyBounds(month.next); render('next'); });
+    prev.addEventListener('click', () => { month = monthlyBounds(month.first - dayLength,partsFormat,months); render('prev'); });
+    next.addEventListener('click', () => { month = monthlyBounds(month.next,partsFormat,months); render('next'); });
     container.replaceChildren(header, grid);
     if (focus) {
       const control = focus === 'prev' ? prev : next;

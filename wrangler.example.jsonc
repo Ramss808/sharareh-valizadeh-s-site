@@ -11,6 +11,7 @@
     "BOOKING_LIVE": "false",
     "SEO_PUBLIC": "false"
   },
+  "r2_buckets": [{ "binding": "VIDEOS", "bucket_name": "sharareh-vali-zadeh-videos" }],
   "d1_databases": [
     {
       "binding": "DB",

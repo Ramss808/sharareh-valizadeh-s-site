@@ -1,7 +1,11 @@
-import { iranDay, mountCalendar } from '/calendar.js';
+import { languageCode, textFor, tryErrorText } from '/localization.js';
+import { mountContentAdmin } from '/content-admin.js?v=2';
+import { iranDay, mountCalendar } from '/calendar.js?v=2';
 
 const main = document.querySelector('main');
-const route = location.pathname;
+const locale = document.documentElement.lang === 'en' ? 'en' : 'fa';
+const route = locale === 'en' ? location.pathname.slice(3) || '/' : location.pathname;
+const t = value => textFor(locale,value);
 const contactWidget = document.querySelector('#contact-widget');
 document.addEventListener('click', event => {
   if (contactWidget.open && !contactWidget.contains(event.target)) contactWidget.open = false;
@@ -12,13 +16,13 @@ document.addEventListener('keydown', event => {
     contactWidget.querySelector('summary').focus();
   }
 });
-const clock = new Intl.DateTimeFormat('fa-IR', {timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-const day = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {timeZone:'Asia/Tehran',dateStyle:'full'});
-const dateTime = timestamp => day.format(timestamp) + '، ساعت ' + clock.format(timestamp);
+const clock = new Intl.DateTimeFormat(languageCode(locale), {timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const day = new Intl.DateTimeFormat(languageCode(locale), {timeZone:'Asia/Tehran',dateStyle:'full'});
+const dateTime = timestamp => day.format(timestamp) + (locale === 'en' ? ' at ' : '، ساعت ') + clock.format(timestamp);
 const modalityLabels = {online:'آنلاین','in-person':'حضوری',phone:'تلفنی','couples-in-person':'زوج حضوری'};
-const faNumber = new Intl.NumberFormat('fa-IR');
-const priceLabel = rial => faNumber.format(rial / 10) + ' تومان';
-const durationLabel = minutes => faNumber.format(minutes) + ' دقیقه';
+const faNumber = new Intl.NumberFormat(languageCode(locale));
+const priceLabel = rial => faNumber.format(rial / 10) + ' ' + t('تومان');
+const durationLabel = minutes => faNumber.format(minutes) + ' ' + t('دقیقه');
 
 async function api(path, data) {
   const options = data === undefined ? {} : {
@@ -26,7 +30,7 @@ async function api(path, data) {
   };
   const response = await fetch('/api' + path, options);
   const result = await response.json();
-  if (!response.ok) throw Object.assign(new Error(result.error), {status:response.status});
+  if (!response.ok) throw Object.assign(new Error(tryErrorText(locale,result.error)), {status:response.status});
   return result;
 }
 
@@ -54,56 +58,55 @@ function createPage(title, intro = '') {
   page.append(element('h1', title));
   if (intro) page.append(element('p', intro));
   main.replaceChildren(page);
-  document.title = title + ' | شراره ولی زاده';
+  document.title = title + ' | ' + t('شراره ولی زاده');
   return page;
 }
 
-function renderArticleCards(container, articles) {
-  container.replaceChildren(...articles.map(article => {
-    const card = element('article', '', 'card');
-    card.append(element('p', article.category, 'eyebrow'), element('h3', article.title),
-      element('p', article.summary), link('خواندن مطلب', '/articles/' + encodeURIComponent(article.id)));
-    return card;
-  }));
-}
-
-async function listHomeArticles() {
-  const cards = document.querySelector('#home-articles');
-  try {
-    const articles = await api('/articles');
-    renderArticleCards(cards, articles.slice(0, 3));
-  } catch {
-    cards.replaceChildren(element('p', 'بارگذاری مطالب ممکن نشد. لطفاً دوباره تلاش کنید.'));
-  }
+function wireRegistration() {
+  const form = document.querySelector('#event-registration');
+  if (!form) return;
+  const status = document.querySelector('#event-registration-status');
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = form.querySelector('button');
+    button.disabled = true;
+    try {
+      await api('/events/' + form.dataset.eventId + '/register',Object.fromEntries(new FormData(form)));
+      form.reset();
+      form.hidden = true;
+      notice(status,t('ثبت‌نام شما برای این رویداد انجام شد.'));
+    } catch (error) {notice(status,error.message,true);}
+    finally {button.disabled = false;}
+  });
 }
 
 async function bookingPage() {
-  const page = createPage('گرفتن نوبت مشاوره', 'نوع جلسه و یکی از وقت‌های آزاد تقویم را انتخاب کنید.');
+  const page = createPage(t('گرفتن نوبت مشاوره'), t('نوع جلسه و یکی از وقت‌های آزاد تقویم را انتخاب کنید.'));
   const layout = element('div', '', 'page-grid');
   layout.innerHTML = `
     <div class="panel">
       <form id="booking-form">
-        <fieldset id="service-fieldset"><legend>نوع جلسه</legend><div class="service-options" id="service-options"></div></fieldset>
-        <fieldset id="availability-fieldset"><legend>روز و ساعت</legend><p id="calendar-status" class="note" role="status">در حال دریافت وقت‌ها…</p><div id="calendar"></div><div class="calendar-times" id="calendar-times" hidden></div></fieldset>
-        <section id="selected-appointment" hidden aria-label="خلاصه نوبت">
+        <fieldset id="service-fieldset"><legend>${t('نوع جلسه')}</legend><div class="service-options" id="service-options"></div></fieldset>
+        <fieldset id="availability-fieldset"><legend>${t('روز و ساعت')}</legend><p id="calendar-status" class="note" role="status">${t('در حال دریافت وقت‌ها…')}</p><div id="calendar"></div><div class="calendar-times" id="calendar-times" hidden></div></fieldset>
+        <section id="selected-appointment" hidden aria-label="${t('خلاصه نوبت')}">
           <div class="notice">
             <strong id="checkout-time"></strong>
             <p id="checkout-fee"></p>
           </div>
-          <fieldset id="contact" hidden><legend>اطلاعات تماس</legend>
-            <label class="field">نام و نام خانوادگی<input name="name" required minlength="2" maxlength="100" autocomplete="name"></label>
-            <label class="field">شماره همراه ایرانی<input name="phone" type="tel" required maxlength="26" dir="ltr" autocomplete="tel"></label>
-            <p class="note">نام و شماره شما برای هماهنگی جلسه در پنل مدیر ثبت می‌شود.</p>
-            <button class="btn" type="submit">ادامه و پرداخت با زرین‌پال</button>
+          <fieldset id="contact" hidden><legend>${t('اطلاعات تماس')}</legend>
+            <label class="field">${t('نام و نام خانوادگی')}<input name="name" required minlength="2" maxlength="100" autocomplete="name"></label>
+            <label class="field">${t('شماره همراه ایرانی')}<input name="phone" type="tel" required maxlength="26" dir="ltr" autocomplete="tel"></label>
+            <p class="note">${t('نام و شماره شما برای هماهنگی جلسه در پنل مدیر ثبت می‌شود.')}</p>
+            <button class="btn" type="submit">${t('ادامه و پرداخت با زرین‌پال')}</button>
           </fieldset>
         </section>
       </form>
       <div id="booking-status" class="notice" role="status" hidden></div>
     </div>
-    <aside class="panel"><h2>پیش از رزرو</h2>
+    <aside class="panel"><h2>${t('پیش از رزرو')}</h2>
       <p id="checkout-mode" hidden></p>
-      <p>تاریخ‌ها شمسی و ساعت‌ها به وقت ایران هستند. ساعت شروع هر روز از ۸:۰۰ تا ۲۲:۰۰ است. هر نوبت یک ساعت کامل از تقویم مشترک را می‌گیرد.</p>
-      <p>وقت هنگام پرداخت موقتاً نگه داشته می‌شود. نوبت پس از تأیید پرداخت قطعی می‌شود.</p>
+      <p>${t('تاریخ‌ها شمسی و ساعت‌ها به وقت ایران هستند. ساعت کاری هر روز از ۸:۰۰ تا ۲۴:۰۰ است. آخرین نوبت ساعت ۲۳:۰۰ شروع می‌شود. هر نوبت یک ساعت کامل از تقویم مشترک را می‌گیرد.')}</p>
+      <p>${t('وقت هنگام پرداخت موقتاً نگه داشته می‌شود. نوبت پس از تأیید پرداخت قطعی می‌شود.')}</p>
     </aside>`;
   page.append(layout);
   const form = layout.querySelector('form');
@@ -120,13 +123,13 @@ async function bookingPage() {
   const serviceFieldset = layout.querySelector('#service-fieldset');
   const checkout = await api('/checkout').catch(() => null);
   if (!checkout?.services) {
-    notice(calendarStatus, 'دریافت تعرفه‌ها و وقت‌های آزاد ممکن نشد. صفحه را دوباره بارگذاری کنید.', true);
+    notice(calendarStatus, t('دریافت تعرفه‌ها و وقت‌های آزاد ممکن نشد. صفحه را دوباره بارگذاری کنید.'), true);
     return;
   }
   contact.hidden = !checkout.enabled;
   contact.disabled = !checkout.enabled;
-  if (!checkout.enabled) notice(status, 'درگاه پرداخت هنوز فعال نیست. انتخاب روز و ساعت در این حالت نوبت را ثبت نمی‌کند.');
-  if (checkout.sandbox && checkout.enabled) notice(mode, 'این پرداخت آزمایشی است و پیامکی ارسال نمی‌شود.');
+  if (!checkout.enabled) notice(status, t('درگاه پرداخت هنوز فعال نیست. انتخاب روز و ساعت در این حالت نوبت را ثبت نمی‌کند.'));
+  if (checkout.sandbox && checkout.enabled) notice(mode, t('این پرداخت آزمایشی است و پیامکی ارسال نمی‌شود.'));
   const options = layout.querySelector('#service-options');
   for (const [key, service] of Object.entries(checkout.services)) {
     const label = element('label', '', 'choice service-option');
@@ -136,7 +139,7 @@ async function bookingPage() {
     control.value = key;
     control.checked = key === 'in-person';
     const details = element('span', '', 'service-description');
-    details.append(element('strong', service.label),
+    details.append(element('strong', t(service.label)),
       element('span', durationLabel(service.minutes) + ' · ' + priceLabel(service.amount)));
     label.append(control, details);
     options.append(label);
@@ -144,7 +147,7 @@ async function bookingPage() {
   function showSelection(start) {
     const service = checkout.services[form.elements.modality.value];
     selectedTime.textContent = dateTime(start);
-    amount.textContent = service.label + ' · ' + durationLabel(service.minutes) + ' · ' + priceLabel(service.amount);
+    amount.textContent = t(service.label) + ' · ' + durationLabel(service.minutes) + ' · ' + priceLabel(service.amount);
     summary.hidden = false;
   }
 
@@ -157,7 +160,7 @@ async function bookingPage() {
   async function refresh() {
     const requestId = ++refreshId;
     const modality = form.elements.modality.value;
-    notice(calendarStatus, 'در حال دریافت وقت‌ها…');
+    notice(calendarStatus, t('در حال دریافت وقت‌ها…'));
     calendar.hidden = false;
     calendar.replaceChildren();
     times.hidden = true;
@@ -182,7 +185,7 @@ async function bookingPage() {
         times.hidden = false;
         const heading = element('h3', day.format(date));
         heading.tabIndex = -1;
-        const back = element('button', 'تغییر روز', 'btn secondary small');
+        const back = element('button', t('تغییر روز'), 'btn secondary small');
         back.type = 'button';
         back.addEventListener('click', () => {
           previousDate = null;
@@ -190,12 +193,12 @@ async function bookingPage() {
           times.replaceChildren();
           summary.hidden = true;
           calendar.hidden = false;
-          notice(calendarStatus, 'یکی از روزهای دارای وقت آزاد را انتخاب کنید.');
+          notice(calendarStatus, t('یکی از روزهای دارای وقت آزاد را انتخاب کنید.'));
           calendar.querySelector('[aria-pressed="true"]')?.focus();
         });
         const bar = element('div', '', 'calendar-header');
         bar.append(heading, back);
-        times.replaceChildren(bar, element('p', 'ساعت آزاد را انتخاب کنید.', 'note'));
+        times.replaceChildren(bar, element('p', t('ساعت آزاد را انتخاب کنید.'), 'note'));
         const hours = element('div', '', 'choices');
         for (const start of available.get(date) ?? []) {
           const label = element('label', '', 'choice');
@@ -213,9 +216,9 @@ async function bookingPage() {
       }
 
       const selected = available.has(previousDate) ? previousDate : null;
-      calendarView = mountCalendar(calendar, {available, selected, initialMonth:calendarView?.month ?? visibleMonth ?? slots[0]?.starts_at, onSelect:selectDate});
-      notice(calendarStatus, slots.length ? 'یکی از روزهای دارای وقت آزاد را انتخاب کنید.' :
-        'برای این نوع جلسه هنوز وقت آزادی در تقویم نیست.');
+      calendarView = mountCalendar(calendar, {locale,available, selected, initialMonth:calendarView?.month ?? visibleMonth ?? slots[0]?.starts_at, onSelect:selectDate});
+      notice(calendarStatus, slots.length ? t('یکی از روزهای دارای وقت آزاد را انتخاب کنید.') :
+        t('برای این نوع جلسه هنوز وقت آزادی در تقویم نیست.'));
       if (selected !== null) selectDate(selected, false);
     } catch (error) {
       if (requestId === refreshId) notice(calendarStatus, error.message, true);
@@ -233,9 +236,9 @@ async function bookingPage() {
     button.disabled = true;
     serviceFieldset.disabled = true;
     availabilityFieldset.disabled = true;
-    notice(status, 'در حال اتصال به زرین‌پال…');
+    notice(status, t('در حال اتصال به زرین‌پال…'));
     try {
-      const result = await api('/bookings', {...data, starts_at:Number(data.slot)});
+      const result = await api('/bookings', {...data, starts_at:Number(data.slot), ...(locale === 'en' ? {locale} : {})});
       location.assign(result.redirect);
       return;
     } catch (error) {
@@ -326,7 +329,7 @@ async function managePage() {
         <label class="field">ساعت شروع به وقت ایران
           <select name="time" required>
             <option value="">انتخاب ساعت</option>
-            ${Array.from({length:15}, (_, index) => {
+            ${Array.from({length:16}, (_, index) => {
               const hour = index + 8;
               return '<option value="' + hour + '">' + faNumber.format(hour) + ':۰۰</option>';
             }).join('')}
@@ -354,6 +357,12 @@ async function managePage() {
         <label class="field">دسته‌بندی<input name="category" required maxlength="40"></label>
         <label class="field">خلاصه<textarea name="summary" required maxlength="350" rows="2"></textarea></label>
         <label class="field">متن مطلب<textarea name="body" required maxlength="14000" rows="7"></textarea></label>
+        <details class="translation-fields"><summary>نسخه انگلیسی مقاله (اختیاری)</summary>
+          <label class="field">عنوان انگلیسی<input name="title_en" maxlength="120" dir="ltr"></label>
+          <label class="field">دسته انگلیسی<input name="category_en" maxlength="40" dir="ltr"></label>
+          <label class="field">خلاصه انگلیسی<textarea name="summary_en" maxlength="350" rows="2" dir="ltr"></textarea></label>
+          <label class="field">متن انگلیسی<textarea name="body_en" maxlength="14000" rows="7" dir="ltr"></textarea></label>
+        </details>
         <div class="choices">
           <button class="btn small" type="submit" value="publish">انتشار مطلب</button>
           <button class="btn small secondary" type="submit" value="draft">ذخیره پیش‌نویس</button>
@@ -422,13 +431,9 @@ async function managePage() {
 
   function render() {
     const readiness = layout.querySelector('#booking-readiness');
-    const {enabled, sandbox, available45, available60} = state.readiness;
-    readiness.replaceChildren(
-      element('p', enabled ? (sandbox ? 'درگاه در حالت آزمایشی است.' : 'درگاه برای رزرو واقعی فعال است.') :
-        'درگاه پرداخت هنوز برای رزرو فعال نیست.'),
-      element('p', available45 ? 'وقت‌های آزاد: جلسه فردی ' + faNumber.format(available45) + ' · زوج حضوری ' +
-        faNumber.format(available60) : 'در بازه فعلی ساعت آزادی وجود ندارد.')
-    );
+    const {enabled, sandbox} = state.readiness;
+    readiness.textContent = enabled ? (sandbox ? 'درگاه در حالت آزمایشی است.' : 'درگاه برای رزرو واقعی فعال است.') :
+      'درگاه پرداخت هنوز برای رزرو فعال نیست.';
     closedSlots.replaceChildren();
     const closedStarts = new Set(state.closed.map(item => item.starts_at));
     for (const start of closedStarts) {
@@ -485,7 +490,7 @@ async function managePage() {
       info.append(element('strong', dateTime(payment.starts_at)), element('p', payment.name), element('bdi',payment.phone),
         element('p','کد پیگیری: ' + payment.id,'note'),
         element('p','رسید زرین‌پال: ' + payment.gateway_ref,'note'),
-        element('p','مبلغ: ' + new Intl.NumberFormat('fa-IR').format(payment.amount_rial / 10) + ' تومان','note'));
+        element('p','مبلغ: ' + new Intl.NumberFormat(languageCode(locale)).format(payment.amount_rial / 10) + ' تومان','note'));
       row.append(info);
       paymentReviews.append(row);
     }
@@ -510,11 +515,19 @@ async function managePage() {
       const edit = element('button', 'ویرایش', 'btn secondary small');
       edit.addEventListener('click', () => {
         editingId = article.id;
-        for (const field of ['title','category','summary','body']) articleForm.elements[field].value = article[field];
+        for (const field of ['title','category','summary','body','title_en','category_en','summary_en','body_en']) articleForm.elements[field].value = article[field] ?? '';
         newArticle.hidden = false;
         articleForm.elements.title.focus();
       });
-      row.append(element('span', article.title + (article.published ? ' · منتشرشده' : ' · پیش‌نویس')), edit);
+      const actions = element('div','','choices');
+      actions.append(edit);
+      if (article.published) {
+        const view = link('مشاهده مقاله','/articles/' + encodeURIComponent(article.id));
+        view.target = '_blank';
+        view.rel = 'noopener';
+        actions.append(view);
+      }
+      row.append(element('span', article.title + (article.published ? ' · منتشرشده' : ' · پیش‌نویس')), actions);
       articleList.append(row);
     }
   }
@@ -541,8 +554,11 @@ async function managePage() {
     }, published ? 'مطلب منتشر شد.' : 'پیش‌نویس ذخیره شد.');
   });
   render();
+  const content = element('div','','manage-grid content-admin');
+  page.append(content);
+  await mountContentAdmin(content,{api,element,link,notice,dateTime,faNumber});
 }
 
 if (route === '/booking') bookingPage();
 else if (route === '/manage') managePage();
-else if (route === '/') listHomeArticles();
+else if (/^\/events\//.test(route)) wireRegistration();
