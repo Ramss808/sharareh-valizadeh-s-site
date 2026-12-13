@@ -1,5 +1,5 @@
 import { pbkdf2Sync, randomBytes } from 'node:crypto';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { isAbsolute } from 'node:path';
 import { Readable } from 'node:stream';
@@ -30,7 +30,20 @@ if (!configuredAdmin) {
 
 const { ADMIN_INITIAL_PASSWORD: _initialPassword, ...settings } = process.env;
 delete process.env.ADMIN_INITIAL_PASSWORD;
-const env = { ...settings, DB, VIDEOS: videoStorage(DATA_DIR), ADMIN_IDENTITY_PROVIDER: 'local-password' };
+const VIDEOS = videoStorage(DATA_DIR);
+const introId = 'homepage-introduction';
+if (!DB.prepare('SELECT id FROM videos WHERE id = ?').bind(introId).first()) {
+  const source = introId + '/a383125a5becd8e8ee22d5ea07e34eb21345e3f292a4a056e5decf7ab5ceaa68.mp4';
+  await VIDEOS.put(source, await readFile(new URL('../assets/home-introduction.mp4', import.meta.url)));
+  DB.prepare(`
+    INSERT INTO videos (id,title,description,provider,source,published,updated_at,title_en,description_en)
+    VALUES (?,?,?,'upload',?,1,?,?,?) ON CONFLICT(id) DO NOTHING
+  `).bind(
+    introId, 'ویدیوی معرفی شراره ولی زاده', 'ویدیوی معرفی شراره ولی زاده، روان‌شناس و مشاور.',
+    source, Date.now(), 'Meet Sharareh Vali Zadeh', 'An introduction to psychologist Sharareh Vali Zadeh.'
+  ).run();
+}
+const env = { ...settings, DB, VIDEOS, ADMIN_IDENTITY_PROVIDER: 'local-password' };
 const port = Number(process.env.PORT ?? 3000);
 
 createServer(async (incoming, outgoing) => {
