@@ -11,7 +11,7 @@ const entries = [
   ['/home-video-poster.webp', 'assets/home-video-poster.webp', 'image/webp'],
   ['/content-admin.js', 'content-admin.js', 'text/javascript; charset=utf-8'],
   ['/vali-zadeh-mark.svg', 'assets/vali-zadeh-mark.svg', 'image/svg+xml'],
-  ['/vali-zadeh-wordmark.svg', 'assets/vali-zadeh-wordmark.svg', 'image/svg+xml'],
+  ['/sharareh-valizadeh-logo.webp', 'assets/sharareh-valizadeh-logo.webp', 'image/webp'],
 ];
 
 const portrait = 'assets/sharareh-vali-zadeh.jpg';
