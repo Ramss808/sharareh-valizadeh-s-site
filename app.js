@@ -106,7 +106,7 @@ async function bookingPage() {
     <aside class="panel"><h2>${t('پیش از رزرو')}</h2>
       <p id="checkout-mode" hidden></p>
       <p>${t('تاریخ‌ها شمسی و ساعت‌ها به وقت ایران هستند. ساعت کاری هر روز از ۸:۰۰ تا ۲۴:۰۰ است. آخرین نوبت ساعت ۲۳:۰۰ شروع می‌شود. هر نوبت یک ساعت کامل از تقویم مشترک را می‌گیرد.')}</p>
-      <p>${t('وقت هنگام پرداخت موقتاً نگه داشته می‌شود. نوبت پس از تأیید پرداخت قطعی می‌شود.')}</p>
+      <p id="booking-payment-note">${t('وقت هنگام پرداخت موقتاً نگه داشته می‌شود. نوبت پس از تأیید پرداخت قطعی می‌شود.')}</p>
     </aside>`;
   page.append(layout);
   const form = layout.querySelector('form');
@@ -130,6 +130,11 @@ async function bookingPage() {
   contact.disabled = !checkout.enabled;
   if (!checkout.enabled) notice(status, t('درگاه پرداخت هنوز فعال نیست. انتخاب روز و ساعت در این حالت نوبت را ثبت نمی‌کند.'));
   if (checkout.sandbox && checkout.enabled) notice(mode, t('این پرداخت آزمایشی است و پیامکی ارسال نمی‌شود.'));
+  if (checkout.noPayment) {
+    button.textContent = t('ثبت قطعی نوبت آزمایشی');
+    layout.querySelector('#booking-payment-note').hidden = true;
+    notice(mode, t('رزرو آزمایشی مدیر؛ بدون پرداخت و بدون پیامک.'));
+  }
   const options = layout.querySelector('#service-options');
   for (const [key, service] of Object.entries(checkout.services)) {
     const label = element('label', '', 'choice service-option');
@@ -147,7 +152,8 @@ async function bookingPage() {
   function showSelection(start) {
     const service = checkout.services[form.elements.modality.value];
     selectedTime.textContent = dateTime(start);
-    amount.textContent = t(service.label) + ' · ' + durationLabel(service.minutes) + ' · ' + priceLabel(service.amount);
+    amount.textContent = t(service.label) + ' · ' + durationLabel(service.minutes) + ' · ' +
+      (checkout.noPayment ? t('بدون پرداخت') : priceLabel(service.amount));
     summary.hidden = false;
   }
 
@@ -236,17 +242,29 @@ async function bookingPage() {
     button.disabled = true;
     serviceFieldset.disabled = true;
     availabilityFieldset.disabled = true;
-    notice(status, t('در حال اتصال به زرین‌پال…'));
+    notice(status, t(checkout.noPayment ? 'در حال ثبت نوبت آزمایشی…' : 'در حال اتصال به زرین‌پال…'));
+    let redirecting = false;
     try {
-      const result = await api('/bookings', {...data, starts_at:Number(data.slot), ...(locale === 'en' ? {locale} : {})});
-      location.assign(result.redirect);
-      return;
+      const result = await api('/bookings', {
+        ...data, starts_at:Number(data.slot), noPayment:checkout.noPayment === true, ...(locale === 'en' ? {locale} : {})
+      });
+      if (checkout.noPayment) {
+        await refresh();
+        notice(status, t('نوبت آزمایشی قطعی شد. کد پیگیری') + ' ' + result.reference);
+        status.append(document.createElement('br'), link(t('مشاهده در پنل مدیریت'), '/manage'));
+      } else {
+        location.assign(result.redirect);
+        redirecting = true;
+      }
     } catch (error) {
       if (error.status === 409) await refresh();
       notice(status, error.message, true);
-      button.disabled = false;
-      serviceFieldset.disabled = false;
-      availabilityFieldset.disabled = false;
+    } finally {
+      if (!redirecting) {
+        button.disabled = false;
+        serviceFieldset.disabled = false;
+        availabilityFieldset.disabled = false;
+      }
     }
   });
   window.addEventListener('pageshow', event => {
@@ -486,9 +504,13 @@ async function managePage() {
 
   function render() {
     const readiness = layout.querySelector('#booking-readiness');
-    const {enabled, sandbox} = state.readiness;
+    const {enabled, sandbox, noPayment} = state.readiness;
     readiness.textContent = enabled ? (sandbox ? 'درگاه در حالت آزمایشی است.' : 'درگاه برای رزرو واقعی فعال است.') :
       'درگاه پرداخت هنوز برای رزرو فعال نیست.';
+    if (noPayment) {
+      readiness.textContent = 'رزرو آزمایشی بدون پرداخت برای مدیر فعال است.';
+      readiness.append(document.createElement('br'), link('ثبت نوبت آزمایشی', '/booking'));
+    }
     closedSlots.replaceChildren();
     const closedStarts = new Set(state.closed.map(item => item.starts_at));
     for (const start of closedStarts) {
@@ -510,7 +532,7 @@ async function managePage() {
       const row = element('li');
       const info = element('div');
       info.append(element('strong', slot.name), element('p', dateTime(slot.starts_at), 'note'));
-      if (slot.mode === 'sandbox') info.append(element('p', 'رزرو آزمایشی', 'note'));
+      if (slot.is_test || slot.mode === 'sandbox') info.append(element('p', 'رزرو آزمایشی', 'note'));
       info.append(roomControls(slot));
       row.append(info);
       therapyBookings.append(row);
@@ -523,7 +545,7 @@ async function managePage() {
       const info = element('div');
       info.append(element('strong', dateTime(slot.starts_at)));
       if (slot.reference) {
-        const label = slot.mode === 'sandbox' ? 'رزرو آزمایشی' : 'رزرو قطعی';
+        const label = slot.is_test || slot.mode === 'sandbox' ? 'رزرو آزمایشی' : 'رزرو قطعی';
         info.append(element('p', slot.name + ' · ' + modalityLabels[slot.modality] + ' · ' + durationLabel(slot.duration_minutes) + ' · ' + label));
         info.append(element('bdi', slot.phone), element('p', slot.reference, 'note'));
         if (slot.mode === 'live') {

@@ -77,12 +77,12 @@ function smsReady(env) {
     iranMobile(env.MANAGER_SMS_PHONE));
 }
 
-export function checkoutConfig(env, pathOrigin, isOwner) {
+export function checkoutConfig(env, pathOrigin, isOwner, noPayment = false) {
   const mode = env.ZARINPAL_MODE;
   const liveReady = mode === 'live' && env.BOOKING_LIVE === 'true' && env.SITE_ORIGIN === pathOrigin && smsReady(env);
   const sandboxReady = mode === 'sandbox' && isOwner;
-  const enabled = Boolean((liveReady || sandboxReady) && uuid.test(env.ZARINPAL_MERCHANT_ID ?? ''));
-  return {enabled, sandbox:mode === 'sandbox', services, amounts:enabled ? serviceAmounts : null};
+  const enabled = noPayment || Boolean((liveReady || sandboxReady) && uuid.test(env.ZARINPAL_MERCHANT_ID ?? ''));
+  return {enabled, noPayment, sandbox:mode === 'sandbox', services, amounts:enabled && !noPayment ? serviceAmounts : null};
 }
 
 async function gatewayCall(mode, action, body) {
@@ -97,8 +97,8 @@ async function gatewayCall(mode, action, body) {
   return result.data;
 }
 
-export async function beginCheckout(env, url, isOwner, body) {
-  const config = checkoutConfig(env, url.origin, isOwner);
+export async function beginCheckout(env, url, isOwner, body, noPayment = false) {
+  const config = checkoutConfig(env, url.origin, isOwner, noPayment);
   if (!config.enabled) return {status:503,error:'نوبت‌گیری پس از راه‌اندازی پرداخت فعال می‌شود.'};
   const {starts_at, modality} = body;
   const name = typeof body.name === 'string' ? body.name.trim() : '';
@@ -114,12 +114,25 @@ export async function beginCheckout(env, url, isOwner, body) {
   const id = crypto.randomUUID();
   const mode = env.ZARINPAL_MODE;
   const db = env.DB;
+  const ensureSlot = db.prepare(`
+    INSERT INTO slots (starts_at,length_minutes)
+    SELECT ?1,60 WHERE NOT EXISTS (SELECT 1 FROM closed_slots WHERE starts_at = ?1)
+    ON CONFLICT(starts_at) DO NOTHING
+  `).bind(starts_at);
+  const unavailable = {status:409,error:'این وقت دیگر آزاد نیست. زمان دیگری انتخاب کنید.'};
+  if (noPayment) {
+    const [, booking] = await db.batch([
+      ensureSlot,
+      db.prepare(`
+        INSERT INTO bookings (slot_start,reference,modality,name,phone,duration_minutes,is_test)
+        SELECT s.starts_at,?1,?2,?3,?4,?5,1 FROM slots AS s
+        WHERE s.starts_at = ?6 AND s.starts_at > ?7 AND ${availableSlot('?5', '?7')}
+      `).bind(id, modality, name, phone, minutes, starts_at, now),
+    ]);
+    return booking.meta.changes ? {status:201, reference:id} : unavailable;
+  }
   const [, held] = await db.batch([
-    db.prepare(`
-      INSERT INTO slots (starts_at,length_minutes)
-      SELECT ?1,60 WHERE NOT EXISTS (SELECT 1 FROM closed_slots WHERE starts_at = ?1)
-      ON CONFLICT(starts_at) DO NOTHING
-    `).bind(starts_at),
+    ensureSlot,
     db.prepare(`
     INSERT INTO payments (id,starts_at,modality,name,phone,amount_rial,mode,state,created_at,hold_until,duration_minutes)
     SELECT ?1,s.starts_at,?2,?3,?4,?5,?6,'creating',?7,?8,?9 FROM slots AS s
@@ -127,7 +140,7 @@ export async function beginCheckout(env, url, isOwner, body) {
   `).bind(id, modality, name, phone, amount, mode, now, Math.min(now + holdLength, starts_at),
     minutes, starts_at)
   ]);
-  if (!held.meta.changes) return {status:409,error:'این وقت دیگر آزاد نیست. زمان دیگری انتخاب کنید.'};
+  if (!held.meta.changes) return unavailable;
 
   const callback = new URL(body.locale === 'en' ? '/en/booking/return' : '/booking/return', url.origin);
   callback.searchParams.set('ref',id);

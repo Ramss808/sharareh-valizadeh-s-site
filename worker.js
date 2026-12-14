@@ -95,6 +95,10 @@ function sessionResponse(token, age) {
   return response;
 }
 
+function testBookingsAvailable(env) {
+  return env.BOOKING_LIVE !== 'true' && env.ZARINPAL_MODE !== 'sandbox';
+}
+
 async function canUseSandbox(request, env) {
   if (env.ZARINPAL_MODE !== 'sandbox') return false;
   if (env.ADMIN_IDENTITY_PROVIDER === 'local-password') return isAdmin(request, env);
@@ -477,7 +481,10 @@ async function api(request, env, url, ctx) {
       `).bind(now, service.minutes).all();
       return json(results);
     }
-    if (path === '/api/checkout') return json(checkoutConfig(env, url.origin, await canUseSandbox(request, env)));
+    if (path === '/api/checkout') {
+      const noPayment = testBookingsAvailable(env) && await isAdmin(request, env);
+      return json(checkoutConfig(env, url.origin, await canUseSandbox(request, env), noPayment));
+    }
     if (path === '/api/articles') return json((await publishedArticles(db)).map(({id,title,category,summary,updated_at}) =>
       ({id,title,category,summary,updated_at})));
     if (path.startsWith('/api/articles/')) {
@@ -510,7 +517,7 @@ async function api(request, env, url, ctx) {
       const now = Date.now();
       const [slots, articles, reviews, sms, pending, closed] = await db.batch([
         db.prepare(`
-          SELECT s.starts_at,s.length_minutes,b.duration_minutes,b.modality,b.name,b.phone,b.reference,p.mode,p.gateway_ref,r.meet_code,r.guest_token,
+          SELECT s.starts_at,s.length_minutes,b.duration_minutes,b.modality,b.name,b.phone,b.reference,b.is_test,p.mode,p.gateway_ref,r.meet_code,r.guest_token,
             EXISTS (SELECT 1 FROM payments AS hold WHERE hold.starts_at = s.starts_at
               AND hold.state IN ('creating','pending') AND hold.hold_until > ?) AS held
           FROM slots AS s LEFT JOIN bookings AS b ON s.starts_at = b.slot_start
@@ -526,7 +533,7 @@ async function api(request, env, url, ctx) {
         db.prepare('SELECT starts_at FROM closed_slots WHERE starts_at > ? ORDER BY starts_at').bind(now)
       ]);
       const {enabled,sandbox} = checkoutConfig(env, url.origin, true);
-      const readiness = {enabled,sandbox};
+      const readiness = {enabled,sandbox,noPayment:testBookingsAvailable(env)};
       return json({slots:slots.results, articles:articles.results, reviews:reviews.results, sms:sms.results, pending:pending.results,closed:closed.results,readiness});
     }
     return failure('صفحه پیدا نشد.', 404);
@@ -604,8 +611,12 @@ async function api(request, env, url, ctx) {
   const start = body.starts_at;
   const now = Date.now();
   if (path === '/api/bookings') {
-    const {status, error, redirect} = await beginCheckout(env, url, await canUseSandbox(request, env), body);
-    return error ? failure(error, status) : json({redirect}, status);
+    const noPayment = body.noPayment === true;
+    if (noPayment && (!testBookingsAvailable(env) || !await isAdmin(request, env))) {
+      return failure('رزرو آزمایشی بدون پرداخت در دسترس نیست.', 403);
+    }
+    const {status, error, redirect, reference} = await beginCheckout(env, url, await canUseSandbox(request, env), body, noPayment);
+    return error ? failure(error, status) : json(noPayment ? {reference} : {redirect}, status);
   }
   if (path === '/api/admin/payments/reconcile') {
     const result = await reconcilePayment(env, clean(body.reference), ctx);
