@@ -1,4 +1,4 @@
-import { specialtyDescription, specialtiesPage } from './services.js';
+import { specialtyDescription, specialtiesPage, specialtiesMenu, specialtyTopics } from './services.js';
 import { languageCode, localePath, textFor, localized, persianContent, translation } from './localization.js';
 import { clean, validId, htmlEscape, publishedEvents, saveEvent, registerEvent, eventCards, eventDetails, publishedVideos, videoPlayer, sourceLink, saveVideo, serveVideo, videoLimit, localizedVideo, eventFields } from './publishing.js';
 import { standaloneAdmin } from './access.js';
@@ -192,6 +192,7 @@ function articleCards(articles, locale) {
   }).join('') + '</div>';
 }
 
+const serviceTopics = specialtyTopics();
 const publicPages = ['/', '/services', '/booking', '/articles', '/videos', '/events'];
 const siteName = 'شراره ولی زاده';
 const therapyRoom = '/therapy-room';
@@ -295,6 +296,14 @@ async function renderPage(request, env, url, ctx) {
   const note = item => locale === 'en' && !item.hasEnglish ? '<p class="notice">This content is available in Persian.</p>' : '';
   const origin = canonicalOrigin(env);
   const allowIndex = origin && env.SEO_PUBLIC === 'true';
+  const requestedService = path === '/articles' && url.searchParams.has('service');
+  const serviceLinks = new Map();
+  if (env.DB && (request.method !== 'HEAD' || requestedService)) {
+    const {results} = await env.DB.prepare(
+      'SELECT service_id,id FROM articles WHERE published = 1 AND service_id IS NOT NULL'
+    ).all();
+    for (const row of results) serviceLinks.set(row.service_id, row.id);
+  }
   let title = locale === 'en' ? 'Sharareh Vali Zadeh | Psychologist in Mashhad and Online Counseling' : homeTitle;
   let description = locale === 'en' ? 'Sharareh Vali Zadeh, psychologist in Mashhad. Individual and couples counseling in person, online and by phone.' : homeDescription;
   let main = '';
@@ -312,7 +321,7 @@ async function renderPage(request, env, url, ctx) {
   } else if (path === '/services') {
     title = (locale === 'en' ? 'Specialist counseling services in Mashhad and online' : 'خدمات تخصصی روان‌شناسی در مشهد و آنلاین') + ' | ' + name;
     description = specialtyDescription(locale);
-    main = specialtiesPage(locale);
+    main = specialtiesPage(locale, serviceLinks);
   } else if (path === therapyRoom) {
     const english = locale === 'en';
     const heading = english ? 'Therapy room' : 'اتاق درمان';
@@ -385,6 +394,19 @@ async function renderPage(request, env, url, ctx) {
         '<p class="body"' + tagged(video) + '>' + htmlEscape(video.description) + '</p>' +
         (source ? '<a class="quiet" href="' + htmlEscape(source) + '">' + t('مشاهده در سرویس ویدیو') + '</a>' : '') + '</section>';
     }
+  } else if (requestedService) {
+    const topic = serviceTopics.find(item => item.id === url.searchParams.get('service'));
+    if (topic) {
+      const articleId = serviceLinks.get(topic.id);
+      if (articleId) return Response.redirect(new URL(route('/articles/' + encodeURIComponent(articleId)), url), 302);
+      const topicTitle = locale === 'en' ? topic.english : topic.name;
+      title = topicTitle + ' | ' + name;
+      description = locale === 'en' ? 'An article on this service has not been published yet.' : 'مقالهٔ این خدمت هنوز منتشر نشده است.';
+      main = '<section class="wrap page"><h1>' + htmlEscape(topicTitle) + '</h1><p>' + description +
+        '</p><div class="actions"><a class="quiet" href="' + route('/services') + '">' +
+        (locale === 'en' ? 'Back to services' : 'بازگشت به خدمات') + '</a><a class="quiet" href="' + route('/articles') +
+        '">' + t('همه مقالات') + '</a></div></section>';
+    } else status = 404;
   } else if (path === '/articles') {
     title = t('مقالات روان‌شناسی') + ' | ' + name;
     description = t('مطالب آموزشی درباره مشاوره، احساسات و رابطه‌ها.');
@@ -418,11 +440,12 @@ async function renderPage(request, env, url, ctx) {
     main = '<section class="wrap page" data-rendered="true"><h1>' + t('صفحه پیدا نشد') + '</h1><a class="quiet" href="' +
       route('/') + '">' + t('صفحه اصلی') + '</a></section>';
   }
-  const indexable = allowIndex && status === 200 && path !== therapyRoom && path !== '/manage' && path !== '/booking/return' && (locale === 'fa' || alternate);
+  const indexable = allowIndex && !requestedService && status === 200 && path !== therapyRoom && path !== '/manage' && path !== '/booking/return' && (locale === 'fa' || alternate);
   let html = null;
   if (request.method !== 'HEAD') {
-    html = pageHtml({title,description,main,origin,path,indexable,article,event,locale,alternate,query:path === '/booking/return' ? url.search : '',
-      contactEmail:env.PUBLIC_CONTACT_EMAIL ?? 'sharareh.valizadeh3782@gmail.com',contactTelegram:env.PUBLIC_CONTACT_TELEGRAM});
+    html = pageHtml({title,description,main,origin,path,indexable,article,event,locale,alternate,query:path === '/booking/return' || requestedService ? url.search : '',
+      contactEmail:env.PUBLIC_CONTACT_EMAIL ?? 'sharareh.valizadeh3782@gmail.com',contactTelegram:env.PUBLIC_CONTACT_TELEGRAM})
+      .replace('<!-- specialties-menu -->', () => specialtiesMenu(locale, serviceLinks));
     if (homeContent) {
       const feature = homeContent.video && env.VIDEOS ? '<section class="wrap section home-video" aria-label="' +
         htmlEscape(localizedVideo(homeContent.video,locale).title) + '">' +
@@ -534,7 +557,7 @@ async function api(request, env, url, ctx) {
       ]);
       const {enabled,sandbox} = checkoutConfig(env, url.origin, true);
       const readiness = {enabled,sandbox,noPayment:testBookingsAvailable(env)};
-      return json({slots:slots.results, articles:articles.results, reviews:reviews.results, sms:sms.results, pending:pending.results,closed:closed.results,readiness});
+      return json({slots:slots.results, articles:articles.results, reviews:reviews.results, sms:sms.results, pending:pending.results,closed:closed.results,services:serviceTopics,readiness});
     }
     return failure('صفحه پیدا نشد.', 404);
   }
@@ -676,13 +699,24 @@ async function api(request, env, url, ctx) {
     }
     const englishFields = translation(body,{title:120,category:40,summary:350,body:14000});
     if (!englishFields) return failure('برای نسخه انگلیسی مقاله، همه فیلدهای انگلیسی را کامل کنید.');
-    await db.prepare(`
-      INSERT INTO articles (id,title,category,summary,body,published,updated_at,title_en,category_en,summary_en,body_en)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,category=excluded.category,
+    if (body.service_id && !serviceTopics.some(topic => topic.id === body.service_id)) {
+      return failure('موضوع خدمت معتبر نیست.');
+    }
+    const serviceId = Object.hasOwn(body,'service_id') ? body.service_id || null :
+      (await db.prepare('SELECT service_id FROM articles WHERE id = ?').bind(id).first())?.service_id ?? null;
+    const published = body.published === true ? 1 : 0;
+    const result = await db.prepare(`
+      INSERT INTO articles (id,title,category,summary,body,published,updated_at,title_en,category_en,summary_en,body_en,service_id)
+      SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12
+      WHERE ?6 = 0 OR ?12 IS NULL OR NOT EXISTS (
+        SELECT 1 FROM articles WHERE published = 1 AND service_id = ?12 AND id <> ?1
+      )
+      ON CONFLICT(id) DO UPDATE SET title=excluded.title,category=excluded.category,
         summary=excluded.summary,body=excluded.body,published=excluded.published,updated_at=excluded.updated_at,
-        title_en=excluded.title_en,category_en=excluded.category_en,summary_en=excluded.summary_en,body_en=excluded.body_en
-    `).bind(id,title,category,summary,articleBody,body.published === true ? 1 : 0,now,...englishFields).run();
-    return json({id});
+        title_en=excluded.title_en,category_en=excluded.category_en,summary_en=excluded.summary_en,body_en=excluded.body_en,
+        service_id=excluded.service_id
+    `).bind(id,title,category,summary,articleBody,published,now,...englishFields,serviceId).run();
+    return result.meta.changes ? json({id}) : failure('برای این خدمت یک مقاله منتشر شده است. همان مقاله را ویرایش کنید یا پیوند آن را بردارید.', 409);
   }
   return failure('صفحه پیدا نشد.', 404);
 }

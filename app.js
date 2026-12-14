@@ -21,6 +21,72 @@ const day = new Intl.DateTimeFormat(languageCode(locale), {timeZone:'Asia/Tehran
 const dateTime = timestamp => day.format(timestamp) + (locale === 'en' ? ' at ' : '، ساعت ') + clock.format(timestamp);
 const modalityLabels = {online:'آنلاین','in-person':'حضوری',phone:'تلفنی','couples-in-person':'زوج حضوری'};
 const faNumber = new Intl.NumberFormat(languageCode(locale));
+function wireServicesMenu() {
+  const menu = document.querySelector('#services-nav');
+  if (!menu) return;
+  const toggle = menu.querySelector('.services-nav-toggle');
+  const categories = [...menu.querySelectorAll('.services-nav-category')];
+  let current = null;
+
+  function setOpen(button, open) {
+    button.setAttribute('aria-expanded', String(open));
+    document.getElementById(button.getAttribute('aria-controls')).hidden = !open;
+  }
+
+  function select(button) {
+    if (current) setOpen(current, false);
+    current = button;
+    if (current) setOpen(current, true);
+  }
+
+  function closeMenu() {
+    select(null);
+    setOpen(toggle, false);
+  }
+
+  toggle.hidden = false;
+  toggle.addEventListener('click', event => {
+    const open = toggle.getAttribute('aria-expanded') === 'true';
+    const hovered = event.pointerType === 'mouse' && menu.matches(':hover');
+    if (!open || hovered) setOpen(toggle, true);
+    else closeMenu();
+  });
+  menu.addEventListener('pointerenter', event => {
+    if (event.pointerType === 'mouse') setOpen(toggle, true);
+  });
+  menu.addEventListener('pointerleave', event => {
+    if (event.pointerType === 'mouse' && !menu.contains(document.activeElement)) closeMenu();
+  });
+  for (const button of categories) {
+    button.addEventListener('click', event => {
+      select(current === button && event.pointerType !== 'mouse' ? null : button);
+    });
+    button.parentElement.addEventListener('pointerenter', event => {
+      if (event.pointerType === 'mouse') select(button);
+    });
+  }
+  menu.addEventListener('focusout', event => {
+    if (!menu.contains(event.relatedTarget)) closeMenu();
+  });
+  menu.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || toggle.getAttribute('aria-expanded') !== 'true') return;
+    event.stopPropagation();
+    if (current) {
+      const button = current;
+      button.focus();
+      select(null);
+    } else {
+      toggle.focus();
+      closeMenu();
+    }
+  });
+  document.addEventListener('click', event => {
+    if (!menu.contains(event.target)) closeMenu();
+  });
+}
+
+wireServicesMenu();
+
 const priceLabel = rial => faNumber.format(rial / 10) + ' ' + t('تومان');
 const durationLabel = minutes => faNumber.format(minutes) + ' ' + t('دقیقه');
 
@@ -380,6 +446,9 @@ async function managePage() {
       <form id="article-form">
         <label class="field">عنوان<input name="title" required maxlength="120"></label>
         <label class="field">دسته‌بندی<input name="category" required maxlength="40"></label>
+        <label class="field">پیوند به خدمت
+          <select name="service_id"><option value="">بدون پیوند به خدمات</option></select>
+        </label>
         <label class="field">خلاصه<textarea name="summary" required maxlength="350" rows="2"></textarea></label>
         <label class="field">متن مطلب<textarea name="body" required maxlength="14000" rows="7"></textarea></label>
         <details class="translation-fields"><summary>نسخه انگلیسی مقاله (اختیاری)</summary>
@@ -410,6 +479,20 @@ async function managePage() {
   const closedSlots = layout.querySelector('#closed-slots');
   const articleForm = layout.querySelector('#article-form');
   const articleList = layout.querySelector('#article-list');
+  const serviceGroups = new Map();
+  const serviceNames = new Map();
+  for (const {id, name, group} of state.services ?? []) {
+    if (!serviceGroups.has(group)) {
+      const options = document.createElement('optgroup');
+      options.label = group;
+      articleForm.elements.service_id.append(options);
+      serviceGroups.set(group, options);
+    }
+    const option = element('option', name);
+    option.value = id;
+    serviceGroups.get(group).append(option);
+    serviceNames.set(id, name);
+  }
   const reviewPanel = layout.querySelector('#payment-review');
   const paymentReviews = layout.querySelector('#payment-reviews');
   const pendingPanel = layout.querySelector('#payment-pending');
@@ -608,7 +691,7 @@ async function managePage() {
       const edit = element('button', 'ویرایش', 'btn secondary small');
       edit.addEventListener('click', () => {
         editingId = article.id;
-        for (const field of ['title','category','summary','body','title_en','category_en','summary_en','body_en']) articleForm.elements[field].value = article[field] ?? '';
+        for (const field of ['title','category','summary','body','title_en','category_en','summary_en','body_en','service_id']) articleForm.elements[field].value = article[field] ?? '';
         newArticle.hidden = false;
         articleForm.elements.title.focus();
       });
@@ -620,7 +703,12 @@ async function managePage() {
         view.rel = 'noopener';
         actions.append(view);
       }
-      row.append(element('span', article.title + (article.published ? ' · منتشرشده' : ' · پیش‌نویس')), actions);
+      const info = element('div');
+      info.append(element('span', article.title + (article.published ? ' · منتشرشده' : ' · پیش‌نویس')));
+      if (serviceNames.has(article.service_id)) {
+        info.append(element('p', serviceNames.get(article.service_id), 'note'));
+      }
+      row.append(info, actions);
       articleList.append(row);
     }
   }

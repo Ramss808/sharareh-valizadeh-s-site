@@ -154,3 +154,24 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}.notice{border-ra
 .therapy-admin{margin-block:.75em}
 .therapy-admin summary{cursor:pointer;font-weight:700;margin-block-end:.65em}
 .therapy-admin .field{margin-block:.65em}
+
+.services-nav{position:relative}
+.services-nav-trigger{display:flex;align-items:center;gap:2px}
+.services-nav-toggle,.services-nav-category{border:0;background:none;color:inherit}
+.services-nav-toggle{padding:4px 6px;line-height:1}
+.services-nav-panel,.services-nav-topics{position:absolute;z-index:5;margin:0;padding:6px;list-style:none;background:var(--white);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 22px #173a301a}
+.services-nav-panel{inset-block-start:100%;inset-inline-start:0;width:238px}
+.services-nav-group{position:relative}
+.services-nav-category,.services-nav-topics a{display:block;width:100%;padding:8px 12px;text-align:start;border-radius:6px;line-height:1.55;font-size:.93rem}
+.services-nav-category::after{content:'‹';float:inline-end}
+[dir=ltr] .services-nav-category::after{content:'›'}
+.services-nav-category:hover,.services-nav-category[aria-expanded=true],.services-nav-topics a:hover{background:var(--sage)}
+.services-nav-topics{inset-block-start:-6px;inset-inline-start:100%;width:290px}
+.specialty-cards a{text-decoration:underline;text-decoration-color:#8da18b;text-underline-offset:4px}
+@media(max-width:820px){
+  .head nav{position:relative}
+  .services-nav{position:static}
+  .services-nav-panel{inset-inline:0;width:auto;max-height:60vh;overflow-y:auto}
+  .services-nav-topics{position:static;width:auto;margin-inline-start:10px;box-shadow:none}
+  .services-nav-category::after,[dir=ltr] .services-nav-category::after{content:'▾'}
+}
