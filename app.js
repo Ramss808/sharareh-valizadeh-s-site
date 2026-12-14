@@ -351,6 +351,10 @@ async function managePage() {
       <h3>ساعت‌های بسته</h3>
       <ul class="list" id="closed-slots"></ul>
     </section>
+    <section class="panel" id="admin-therapy-room"><h2>اتاق درمان</h2>
+      <p>برای نوبت آنلاین قطعی، جلسه گوگل میت را بسازید و لینک دعوت را برای مراجع بفرستید.</p>
+      <ul class="list" id="therapy-bookings"></ul>
+    </section>
     <section class="panel"><h2>نوشتن مطلب</h2>
       <form id="article-form">
         <label class="field">عنوان<input name="title" required maxlength="120"></label>
@@ -381,6 +385,7 @@ async function managePage() {
   page.append(layout);
   const slotForm = layout.querySelector('#slot-form');
   const slotList = layout.querySelector('#slot-list');
+  const therapyBookings = layout.querySelector('#therapy-bookings');
   const closedSlots = layout.querySelector('#closed-slots');
   const articleForm = layout.querySelector('#article-form');
   const articleList = layout.querySelector('#article-list');
@@ -431,7 +436,7 @@ async function managePage() {
 
   function roomControls(slot) {
     const panel = element('details', '', 'therapy-admin');
-    panel.append(element('summary', 'اتاق درمان'));
+    panel.append(element('summary', slot.meet_code ? 'مدیریت جلسه' : 'آماده‌سازی جلسه'));
     const create = link('ساخت جلسه در گوگل میت', 'https://meet.google.com/new', 'btn secondary small');
     create.target = '_blank';
     create.rel = 'noopener noreferrer';
@@ -491,6 +496,22 @@ async function managePage() {
       closedSlots.append(row);
     }
     if (!closedStarts.size) closedSlots.append(element('li', 'هیچ ساعتی دستی بسته نشده است.'));
+    const now = Date.now();
+    const onlineBookings = state.slots.filter(slot => slot.reference && slot.modality === 'online' &&
+      slot.starts_at + slot.duration_minutes * 60_000 > now);
+    therapyBookings.replaceChildren();
+    if (!onlineBookings.length) {
+      therapyBookings.append(element('li', 'فعلاً نوبت آنلاین قطعی برای برگزاری جلسه وجود ندارد.'));
+    }
+    for (const slot of onlineBookings) {
+      const row = element('li');
+      const info = element('div');
+      info.append(element('strong', slot.name), element('p', dateTime(slot.starts_at), 'note'));
+      if (slot.mode === 'sandbox') info.append(element('p', 'رزرو آزمایشی', 'note'));
+      info.append(roomControls(slot));
+      row.append(info);
+      therapyBookings.append(row);
+    }
     slotList.replaceChildren();
     if (!state.slots.some(slot => !closedStarts.has(slot.starts_at))) slotList.append(element('li', 'هنوز رزرو یا ساعت با تنظیم اختصاصی ثبت نشده است.'));
     for (const slot of state.slots) {
@@ -502,9 +523,6 @@ async function managePage() {
         const label = slot.mode === 'sandbox' ? 'رزرو آزمایشی' : 'رزرو قطعی';
         info.append(element('p', slot.name + ' · ' + modalityLabels[slot.modality] + ' · ' + durationLabel(slot.duration_minutes) + ' · ' + label));
         info.append(element('bdi', slot.phone), element('p', slot.reference, 'note'));
-        if (slot.modality === 'online' && slot.starts_at + slot.duration_minutes * 60_000 > Date.now()) {
-          info.append(roomControls(slot));
-        }
         if (slot.mode === 'live') {
           info.append(element('p','رسید زرین‌پال: ' + slot.gateway_ref,'note'));
           const statuses = {queued:'در صف',sending:'در حال ارسال',submitted:'تحویل به سرویس',failed:'خطای ارسال',uncertain:'نیازمند بررسی'};
