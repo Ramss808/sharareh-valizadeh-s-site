@@ -181,6 +181,23 @@ async function publishedArticle(db, id) {
   ).bind(id).first();
 }
 
+function articleSources(raw, locale) {
+  let sources;
+  try { sources = JSON.parse(raw ?? '[]'); }
+  catch { return ''; }
+  if (!Array.isArray(sources)) return '';
+  const english = locale === 'en';
+  const links = sources.flatMap(source => {
+    if (!Array.isArray(source)) return [];
+    const [fa, en, address] = source;
+    const label = english ? en : fa;
+    if (typeof label !== 'string' || typeof address !== 'string' || !address.startsWith('https://')) return [];
+    return '<li><a class="quiet" href="' + htmlEscape(address) + '">' + htmlEscape(label) + '</a></li>';
+  });
+  return links.length ? '<section aria-labelledby="article-sources"><h2 class="article-title" id="article-sources">' +
+    (english ? 'Sources' : 'منابع') + '</h2><ul>' + links.join('') + '</ul></section>' : '';
+}
+
 function articleCards(articles, locale) {
   const t = value => textFor(locale,value);
   if (!articles.length) return '<p class="notice">' + t('مقاله‌ای در این دسته منتشر نشده است.') + '</p>';
@@ -431,7 +448,7 @@ async function renderPage(request, env, url, ctx) {
         '</h1><article class="post"><a class="quiet" href="' + route('/articles') + '">' + t('همه مطالب') + '</a><p class="eyebrow">' +
         '<a href="' + route('/articles?category=' + encodeURIComponent(article.category)) + '"' + tagged(article) + '>' + htmlEscape(article.category) +
         '</a></p><p class="lead"' + tagged(article) + '>' + htmlEscape(article.summary) + '</p><p class="body"' + tagged(article) + '>' +
-        htmlEscape(article.body) + '</p></article></section>';
+        htmlEscape(article.body) + '</p>' + articleSources(row.sources_json,locale) + '</article></section>';
     }
   }
   if (status === 404) {
