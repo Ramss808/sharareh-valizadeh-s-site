@@ -352,7 +352,10 @@ async function managePage() {
       <ul class="list" id="closed-slots"></ul>
     </section>
     <section class="panel" id="admin-therapy-room"><h2>اتاق درمان</h2>
-      <p>برای نوبت آنلاین قطعی، جلسه گوگل میت را بسازید و لینک دعوت را برای مراجع بفرستید.</p>
+      <p>برای شروع جلسه بدون نوبت، گوگل میت را با حساب خود باز کنید و لینک جلسه را برای مراجع بفرستید.</p>
+      <div class="choices"><a class="btn small" href="https://meet.google.com/new" target="_blank" rel="noopener noreferrer">شروع جلسه فوری در گوگل میت</a></div>
+      <h3>جلسه‌های نوبت‌دار</h3>
+      <p>برای نوبت آنلاین قطعی، لینک جلسه را ثبت کنید و لینک دعوت سایت را برای مراجع بفرستید.</p>
       <ul class="list" id="therapy-bookings"></ul>
     </section>
     <section class="panel"><h2>نوشتن مطلب</h2>
