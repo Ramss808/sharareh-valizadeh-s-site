@@ -34,11 +34,14 @@ const englishShellData = Buffer.from(englishPage).toString('base64');
 
 await mkdir('dist/server', {recursive:true});
 await mkdir('dist/.openai', {recursive:true});
+const specialties = (await readFile('services.js','utf8')).replace(/^export /gm, '');
 const localeModule = (await readFile('localization.js','utf8')).replace(/^export /gm, '');
 const adminAccess = (await readFile('access.js','utf8')).replace(/^export /gm, '');
 const publishing = (await readFile('publishing.js','utf8')).replace(/^import .*;\n/gm, '').replace(/^export /gm, '');
 const checkout = (await readFile('checkout.js','utf8')).replace(/^export /gm, '');
 const worker = (await readFile('worker.js','utf8')).replace(
+  /^import \{ .* \} from '\.\/services\.js';/m, () => specialties
+).replace(
   /^import \{ .* \} from '\.\/localization\.js';/m, () => localeModule
 ).replace(
   /^import \{ .* \} from '\.\/publishing\.js';/m, () => publishing

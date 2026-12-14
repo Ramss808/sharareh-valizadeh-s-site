@@ -1,4 +1,13 @@
 const shellEnglish = {
+  'اتاق درمان':'Therapy room',
+  'همه خدمات تخصصی':'All specialist services',
+  'خدمات تخصصی':'Specialist services',
+  'زوج‌درمانی و مشاوره ازدواج':'Couples therapy and marriage counseling',
+  'سوابق تحصیلی و حرفه‌ای':'Education and professional experience',
+  'پروانه اشتغال تخصصی شماره ۲۲۴۵۴ از سازمان نظام روان‌شناسی و مشاوره ایران':'Professional practice license No. 22454 from the Psychology and Counseling Organization of Iran',
+  'پروانه اشتغال تخصصی شماره ۲۲۴۵۴':'Professional practice license No. 22454',
+  'مربی دوره‌های دانش‌افزایی در مراکز خصوصی و دولتی':'Continuing education instructor in private and public institutions',
+  'برگزارکننده دوره‌های مهارت‌های پیش از ازدواج، مهارت‌های زندگی و مهارت‌های فرزندپروری':'Provider of courses in premarital, life and parenting skills',
   'شراره ولی زاده، روان‌شناس در مشهد، بلوار خیام. مشاوره فردی و زوج، نوبت حضوری، آنلاین و تلفنی، مطالب و رویدادهای روان‌شناسی.':
     'Sharareh Vali Zadeh, psychologist in Mashhad. Individual and couples counseling, in-person, online and phone consultations, articles and events.',
   'شراره ولی زاده | روان‌شناس در مشهد و مشاوره آنلاین':'Sharareh Vali Zadeh | Psychologist in Mashhad and Online Counseling',
@@ -52,7 +61,7 @@ export function localizeShell(persian) {
   for (const [source, target] of Object.entries(shellEnglish).sort(([a],[b]) => b.length-a.length)) {
     html = html.replaceAll(source,target);
   }
-  html = html.replace(/href="\/(#about|#services|articles|videos|events|booking)?"/g,
+  html = html.replace(/href="\/(#about|#services|services|therapy-room|articles|videos|events|booking)?"/g,
     (_,route) => 'href="/en' + (route ? (route.startsWith('#') ? '' : '/') + route : '') + '"');
   return html;
 }

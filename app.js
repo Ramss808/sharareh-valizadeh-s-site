@@ -429,6 +429,53 @@ async function managePage() {
     finally { button.disabled = false; }
   }
 
+  function roomControls(slot) {
+    const panel = element('details', '', 'therapy-admin');
+    panel.append(element('summary', 'اتاق درمان'));
+    const create = link('ساخت جلسه در گوگل میت', 'https://meet.google.com/new', 'btn secondary small');
+    create.target = '_blank';
+    create.rel = 'noopener noreferrer';
+    const form = element('form');
+    const label = element('label', 'لینک جلسه گوگل میت', 'field');
+    const meetUrl = document.createElement('input');
+    meetUrl.type = 'url';
+    meetUrl.dir = 'ltr';
+    meetUrl.required = true;
+    meetUrl.value = slot.meet_code ? 'https://meet.google.com/' + slot.meet_code : '';
+    label.append(meetUrl);
+    const save = element('button', 'ثبت جلسه برای این نوبت', 'btn small');
+    form.append(label, save);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      mutate(save, () => api('/admin/therapy-room', {reference:slot.reference, meetUrl:meetUrl.value}), 'اتاق درمان ثبت شد. لینک دعوت در همین نوبت آماده است.');
+    });
+    panel.append(create, form);
+    if (slot.guest_token) {
+      panel.open = true;
+      const invitationLabel = element('label', 'لینک دعوت خصوصی برای مراجع', 'field');
+      const invitation = document.createElement('input');
+      invitation.readOnly = true;
+      invitation.dir = 'ltr';
+      invitation.value = location.origin + '/therapy-room#' + slot.guest_token;
+      invitation.addEventListener('focus', () => invitation.select());
+      invitationLabel.append(invitation);
+      const copy = element('button', 'کپی لینک دعوت', 'btn secondary small');
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(invitation.value);
+          copy.textContent = 'لینک کپی شد';
+        } catch { invitation.focus(); }
+      });
+      const join = link('ورود مدیر به جلسه', meetUrl.value, 'btn secondary small');
+      join.target = '_blank';
+      join.rel = 'noopener noreferrer';
+      const controls = element('div', '', 'choices');
+      controls.append(copy, join);
+      panel.append(invitationLabel, controls);
+    }
+    return panel;
+  }
+
   function render() {
     const readiness = layout.querySelector('#booking-readiness');
     const {enabled, sandbox} = state.readiness;
@@ -455,6 +502,9 @@ async function managePage() {
         const label = slot.mode === 'sandbox' ? 'رزرو آزمایشی' : 'رزرو قطعی';
         info.append(element('p', slot.name + ' · ' + modalityLabels[slot.modality] + ' · ' + durationLabel(slot.duration_minutes) + ' · ' + label));
         info.append(element('bdi', slot.phone), element('p', slot.reference, 'note'));
+        if (slot.modality === 'online' && slot.starts_at + slot.duration_minutes * 60_000 > Date.now()) {
+          info.append(roomControls(slot));
+        }
         if (slot.mode === 'live') {
           info.append(element('p','رسید زرین‌پال: ' + slot.gateway_ref,'note'));
           const statuses = {queued:'در صف',sending:'در حال ارسال',submitted:'تحویل به سرویس',failed:'خطای ارسال',uncertain:'نیازمند بررسی'};
@@ -559,6 +609,46 @@ async function managePage() {
   await mountContentAdmin(content,{api,element,link,notice,dateTime,faNumber});
 }
 
+function wireTherapyRoom() {
+  const token = location.hash.slice(1);
+  if (!/^[a-f0-9]{64}$/.test(token)) return;
+  const button = document.querySelector('#room-check');
+  const status = document.querySelector('#room-status');
+  const english = locale === 'en';
+  let join;
+  async function check() {
+    button.disabled = true;
+    join?.remove();
+    try {
+      const response = await fetch('/api/therapy-room', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({token})
+      });
+      const session = await response.json();
+      if (session.state === 'ready') {
+        join = link(english ? 'Join in Google Meet' : 'ورود به جلسه در گوگل میت', session.url, 'btn');
+        join.target = '_blank';
+        join.rel = 'noopener noreferrer';
+        button.after(join);
+        status.textContent = '';
+      } else if (session.state === 'waiting') {
+        status.textContent = (english ? 'Your session starts ' : 'زمان شروع جلسه: ') + dateTime(session.starts_at);
+      } else if (session.state === 'ended') {
+        status.textContent = english ? 'This session has ended.' : 'زمان این جلسه به پایان رسیده است.';
+      } else if (session.state === 'unavailable') {
+        status.textContent = english ? 'This invitation is unavailable.' : 'این لینک دعوت در دسترس نیست.';
+      } else throw new Error('Room status unavailable');
+    } catch {
+      status.textContent = english ? 'Could not check access. Please try again.' : 'بررسی دسترسی ممکن نشد. دوباره تلاش کنید.';
+    } finally {
+      button.disabled = false;
+    }
+  }
+  button.hidden = false;
+  button.addEventListener('click', check);
+  check();
+}
+
 if (route === '/booking') bookingPage();
 else if (route === '/manage') managePage();
+else if (route === '/therapy-room') wireTherapyRoom();
 else if (/^\/events\//.test(route)) wireRegistration();

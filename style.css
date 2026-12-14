@@ -146,3 +146,11 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}.notice{border-ra
 .translation-fields{margin:12px 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px}
 .translation-fields summary{cursor:pointer;margin-bottom:8px}
 @media(max-width:500px){.header-actions{gap:5px}.language-link{padding-inline:6px}.head .btn.small{padding-inline:9px}}
+
+.specialty-cards{margin-block:28px;align-items:start}
+.specialty-cards h2{font-size:1.4rem;letter-spacing:normal}
+.specialty-cards ul{padding-inline-start:1.2em;color:var(--muted)}
+.specialty-cards li+li{margin-block-start:.55em}
+.therapy-admin{margin-block:.75em}
+.therapy-admin summary{cursor:pointer;font-weight:700;margin-block-end:.65em}
+.therapy-admin .field{margin-block:.65em}

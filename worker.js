@@ -1,3 +1,4 @@
+import { specialtyDescription, specialtiesPage } from './services.js';
 import { languageCode, localePath, textFor, localized, persianContent, translation } from './localization.js';
 import { clean, validId, htmlEscape, publishedEvents, saveEvent, registerEvent, eventCards, eventDetails, publishedVideos, videoPlayer, sourceLink, saveVideo, serveVideo, videoLimit, localizedVideo, eventFields } from './publishing.js';
 import { standaloneAdmin } from './access.js';
@@ -187,8 +188,11 @@ function articleCards(articles, locale) {
   }).join('') + '</div>';
 }
 
-const publicPages = ['/', '/booking', '/articles', '/videos', '/events'];
+const publicPages = ['/', '/services', '/booking', '/articles', '/videos', '/events'];
 const siteName = 'شراره ولی زاده';
+const therapyRoom = '/therapy-room';
+const guestTokenPattern = /^[a-f0-9]{64}$/;
+const meetCodePattern = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
 const homeTitle = siteName + ' | روان‌شناس در مشهد و مشاوره آنلاین';
 const homeDescription = 'شراره ولی زاده، روان‌شناس در مشهد، بلوار خیام. مشاوره فردی و زوج، نوبت حضوری، آنلاین و تلفنی، مطالب و رویدادهای روان‌شناسی.';
 const decodeAsset = asset => Uint8Array.from(atob(asset.data), char => char.charCodeAt(0));
@@ -224,7 +228,7 @@ function pageHtml({title, description, main, origin, path, indexable, article, e
     meta.push('<link rel="canonical" href="' + canonical + '">', '<meta property="og:url" content="' + canonical + '">');
     const portrait = assets['/sharareh-vali-zadeh.jpg'] ? origin + '/sharareh-vali-zadeh.jpg' : null;
     if (portrait) meta.push('<meta property="og:image" content="' + htmlEscape(portrait) + '">');
-    const person = {'@type':'Person', '@id':origin + '/#sharareh', name:profileName, url:origin + localePath(locale,'/'), jobTitle:t('روان‌شناس')};
+    const person = {'@type':'Person', '@id':origin + '/#sharareh', name:profileName, url:origin + localePath(locale,'/'), jobTitle:t('روان‌شناس'), alternateName:locale === 'en' ? ['Sharareh Valizadeh','Sharareh Valizade'] : ['شراره ولیزاده','شراره ولی‌زاده']};
     if (portrait) person.image = portrait;
     const practice = {'@type':'LocalBusiness', '@id':origin + '/#practice', name:profileName + ' | ' + t('مشاوره روان‌شناسی'),
       url:origin + '/', telephone:'+989151163782', address:{'@type':'PostalAddress', addressCountry:'IR',
@@ -294,13 +298,28 @@ async function renderPage(request, env, url, ctx) {
   let event;
   let alternate = true;
   let homeContent = null;
-  let status = publicPages.includes(path) || path === '/manage' ? 200 : 404;
+  let status = publicPages.includes(path) || path === '/manage' || path === therapyRoom ? 200 : 404;
   if (path === '/') {
     const [posts, events, video] = env.DB ? await Promise.all([
       publishedArticles(env.DB), publishedEvents(env.DB),
       env.DB.prepare("SELECT * FROM videos WHERE id = 'homepage-introduction' AND published = 1 AND provider = 'upload'").first()
     ]) : [samples, [], null];
     homeContent = {posts,events,video};
+  } else if (path === '/services') {
+    title = (locale === 'en' ? 'Specialist counseling services in Mashhad and online' : 'خدمات تخصصی روان‌شناسی در مشهد و آنلاین') + ' | ' + name;
+    description = specialtyDescription(locale);
+    main = specialtiesPage(locale);
+  } else if (path === therapyRoom) {
+    const english = locale === 'en';
+    const heading = english ? 'Therapy room' : 'اتاق درمان';
+    title = heading + ' | ' + name;
+    description = english ? 'Join a scheduled online therapy session.' : 'ورود به جلسه آنلاین مشاوره در وقت تعیین‌شده.';
+    main = '<section class="wrap page" id="therapy-room"><h1>' + heading + '</h1><p>' +
+      (english ? 'Open the private invitation sent by the practice. The session link becomes available at your scheduled time.' :
+        'لینک خصوصی ارسالی از طرف مطب را باز کنید. لینک جلسه در ساعت نوبت در دسترس قرار می‌گیرد.') +
+      '</p><div class="actions"><button type="button" class="btn" id="room-check" hidden>' +
+      (english ? 'Check session access' : 'بررسی دسترسی به جلسه') +
+      '</button></div><p class="note" id="room-status" role="status"></p></section>';
   } else if (path === '/booking' || path === '/manage') {
     const heading = path === '/booking' ? t('گرفتن نوبت مشاوره') : 'پنل مدیریت';
     title = heading + ' | ' + name;
@@ -395,7 +414,7 @@ async function renderPage(request, env, url, ctx) {
     main = '<section class="wrap page" data-rendered="true"><h1>' + t('صفحه پیدا نشد') + '</h1><a class="quiet" href="' +
       route('/') + '">' + t('صفحه اصلی') + '</a></section>';
   }
-  const indexable = allowIndex && status === 200 && path !== '/manage' && path !== '/booking/return' && (locale === 'fa' || alternate);
+  const indexable = allowIndex && status === 200 && path !== therapyRoom && path !== '/manage' && path !== '/booking/return' && (locale === 'fa' || alternate);
   let html = null;
   if (request.method !== 'HEAD') {
     html = pageHtml({title,description,main,origin,path,indexable,article,event,locale,alternate,query:path === '/booking/return' ? url.search : '',
@@ -414,7 +433,7 @@ async function renderPage(request, env, url, ctx) {
     status,
     headers:{...responseHeaders,'Content-Type':'text/html; charset=utf-8','Content-Language':locale,
       'Content-Security-Policy':"default-src 'self'; frame-src https://www.aparat.com https://www.youtube-nocookie.com; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'self'",
-      'Cache-Control':path === '/booking/return' ? 'no-store' : 'no-cache', 'X-Robots-Tag':indexable ? 'index, follow' : 'noindex, nofollow'}
+      'Cache-Control':path === '/booking/return' || path === therapyRoom ? 'no-store' : 'no-cache', 'X-Robots-Tag':indexable ? 'index, follow' : 'noindex, nofollow'}
   });
 }
 
@@ -491,11 +510,12 @@ async function api(request, env, url, ctx) {
       const now = Date.now();
       const [slots, articles, reviews, sms, pending, closed] = await db.batch([
         db.prepare(`
-          SELECT s.starts_at,s.length_minutes,b.duration_minutes,b.modality,b.name,b.phone,b.reference,p.mode,p.gateway_ref,
+          SELECT s.starts_at,s.length_minutes,b.duration_minutes,b.modality,b.name,b.phone,b.reference,p.mode,p.gateway_ref,r.meet_code,r.guest_token,
             EXISTS (SELECT 1 FROM payments AS hold WHERE hold.starts_at = s.starts_at
               AND hold.state IN ('creating','pending') AND hold.hold_until > ?) AS held
           FROM slots AS s LEFT JOIN bookings AS b ON s.starts_at = b.slot_start
           LEFT JOIN payments AS p ON b.reference = p.id
+          LEFT JOIN therapy_rooms AS r ON b.reference = r.booking_ref
           WHERE s.starts_at > ? OR b.slot_start IS NOT NULL ORDER BY s.starts_at DESC
         `).bind(now, now),
         db.prepare('SELECT * FROM articles ORDER BY updated_at DESC'),
@@ -535,11 +555,44 @@ async function api(request, env, url, ctx) {
   }
   if (!request.headers.get('Content-Type')?.startsWith('application/json')) return failure('درخواست معتبر نیست.',403);
   const eventRegistration = path.match(/^\/api\/events\/([a-z0-9-]+)\/register$/);
-  if (!adminRoute && path !== '/api/bookings' && !eventRegistration) return failure('صفحه پیدا نشد.',404);
+  if (!adminRoute && path !== '/api/bookings' && path !== '/api/therapy-room' && !eventRegistration) return failure('صفحه پیدا نشد.',404);
   const limit = path === '/api/admin/articles' ? 200_000 : path === '/api/admin/events' ? 100_000 : undefined;
   const body = await readBody(request,limit);
   if (!body) return failure('اطلاعات درخواست معتبر نیست.');
   if (sessionAction) return adminSession(request, env, sessionAction, body.password);
+  if (path === '/api/therapy-room') {
+    if (!guestTokenPattern.test(body.token ?? '')) return json({state:'unavailable'}, 404);
+    const room = await db.prepare(`
+      SELECT r.meet_code, b.slot_start, b.duration_minutes
+      FROM therapy_rooms AS r JOIN bookings AS b ON r.booking_ref = b.reference WHERE r.guest_token = ?
+    `).bind(body.token).first();
+    if (!room) return json({state:'unavailable'}, 404);
+    const now = Date.now();
+    if (now < room.slot_start) return json({state:'waiting', starts_at:room.slot_start});
+    if (now >= room.slot_start + room.duration_minutes * MINUTE) return json({state:'ended'}, 410);
+    return json({state:'ready', url:'https://meet.google.com/' + room.meet_code});
+  }
+  if (path === '/api/admin/therapy-room') {
+    const input = typeof body.meetUrl === 'string' ? body.meetUrl.trim() : '';
+    const meetCode = input.match(/^https:\/\/meet\.google\.com\/([a-z-]+)\/?(?:\?[^#]*)?$/)?.[1];
+    if (!validId.test(clean(body.reference)) || !meetCodePattern.test(meetCode ?? '')) {
+      return failure('لینک مستقیم جلسه گوگل میت را وارد کنید.');
+    }
+    const now = Date.now();
+    const token = toHex(crypto.getRandomValues(new Uint8Array(32)));
+    const result = await db.prepare(`
+      INSERT INTO therapy_rooms (booking_ref,meet_code,guest_token)
+      SELECT reference,?2,?3 FROM bookings WHERE reference = ?1 AND modality = 'online'
+        AND slot_start + duration_minutes * 60000 > ?4
+        AND NOT EXISTS (SELECT 1 FROM therapy_rooms WHERE meet_code = ?2 AND booking_ref <> ?1)
+      ON CONFLICT(booking_ref) DO UPDATE SET meet_code = excluded.meet_code, guest_token = excluded.guest_token
+      WHERE therapy_rooms.meet_code <> excluded.meet_code
+    `).bind(body.reference, meetCode, token, now).run();
+    if (result.meta.changes) return json({ok:true});
+    const existing = await db.prepare('SELECT 1 FROM therapy_rooms WHERE booking_ref = ? AND meet_code = ?')
+      .bind(body.reference,meetCode).first();
+    return existing ? json({ok:true}) : failure('نوبت آنلاین فعال نیست یا این لینک برای نوبت دیگری ثبت شده است.', 409);
+  }
   if (eventRegistration) {
     const result = await registerEvent(db,eventRegistration[1],body);
     return result.error ? failure(result.error,result.status) : json({ok:true},result.status);
