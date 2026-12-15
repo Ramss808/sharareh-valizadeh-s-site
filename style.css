@@ -180,6 +180,10 @@ input[type=radio],input[type=checkbox]{accent-color:var(--ink)}.notice{border-ra
     gap:10px 8px;
     padding-block:12px;
   }
+  [dir=rtl] .head{
+    grid-template-columns:auto minmax(0,1fr) auto;
+    grid-template-areas:"menu brand booking";
+  }
   .head .brand{grid-area:brand}
   .brand-wordmark{width:min(252px,100%)}
   .head .header-actions{grid-area:booking}
