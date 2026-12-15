@@ -395,11 +395,13 @@ async function managePage() {
     notice(status, error.message, true);
     return;
   }
+  let calendarExpiryTimer;
   const logout = element('button', 'قفل کردن پنل', 'btn secondary small');
   logout.addEventListener('click', async () => {
     logout.disabled = true;
     try {
       await api('/admin/session/logout', {});
+      clearTimeout(calendarExpiryTimer);
       await managePage();
     } catch (error) { notice(status, error.message, true); logout.disabled = false; }
   });
@@ -585,6 +587,24 @@ async function managePage() {
     return panel;
   }
 
+  function removeExpiredCalendarRows() {
+    clearTimeout(calendarExpiryTimer);
+    const now = Date.now();
+    let nextExpiry = Infinity;
+    for (const row of [...slotList.children]) {
+      if (row.dataset.expiresAt === undefined) continue;
+      const expiresAt = Number(row.dataset.expiresAt);
+      if (expiresAt <= now) row.remove();
+      else nextExpiry = Math.min(nextExpiry, expiresAt);
+    }
+    if (!slotList.children.length) {
+      slotList.append(element('li', 'نوبت فعال یا ساعت آینده با تنظیم اختصاصی وجود ندارد.'));
+    }
+    if (Number.isFinite(nextExpiry)) {
+      calendarExpiryTimer = setTimeout(removeExpiredCalendarRows, Math.min(nextExpiry - now, 2_147_483_647));
+    }
+  }
+
   function render() {
     const readiness = layout.querySelector('#booking-readiness');
     const {enabled, sandbox, noPayment} = state.readiness;
@@ -621,10 +641,10 @@ async function managePage() {
       therapyBookings.append(row);
     }
     slotList.replaceChildren();
-    if (!state.slots.some(slot => !closedStarts.has(slot.starts_at))) slotList.append(element('li', 'هنوز رزرو یا ساعت با تنظیم اختصاصی ثبت نشده است.'));
     for (const slot of state.slots) {
       if (closedStarts.has(slot.starts_at)) continue;
       const row = element('li');
+      row.dataset.expiresAt = String(slot.starts_at + (slot.duration_minutes ?? 0) * 60_000);
       const info = element('div');
       info.append(element('strong', dateTime(slot.starts_at)));
       if (slot.reference) {
@@ -658,6 +678,7 @@ async function managePage() {
       }
       slotList.append(row);
     }
+    removeExpiredCalendarRows();
     reviewPanel.hidden = !state.reviews.length;
     paymentReviews.replaceChildren();
     for (const payment of state.reviews) {

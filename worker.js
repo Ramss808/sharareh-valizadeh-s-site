@@ -563,7 +563,7 @@ async function api(request, env, url, ctx) {
           FROM slots AS s LEFT JOIN bookings AS b ON s.starts_at = b.slot_start
           LEFT JOIN payments AS p ON b.reference = p.id
           LEFT JOIN therapy_rooms AS r ON b.reference = r.booking_ref
-          WHERE s.starts_at > ? OR b.slot_start IS NOT NULL ORDER BY s.starts_at DESC
+          WHERE s.starts_at + COALESCE(b.duration_minutes, 0) * 60000 > ? ORDER BY s.starts_at DESC
         `).bind(now, now),
         db.prepare('SELECT * FROM articles ORDER BY updated_at DESC'),
         db.prepare("SELECT id,starts_at,name,phone,amount_rial,gateway_ref FROM payments WHERE state = 'review' AND mode = 'live' ORDER BY created_at DESC"),
