@@ -283,11 +283,13 @@ function pageHtml({title, description, main, origin, path, indexable, article, e
   }
   const swap = locale === 'en' ? 'fa' : 'en';
   const switchPath = localePath(swap,path === '/manage' ? '/' : path) + query;
+  const languageLink = classes => '<a class="' + classes + '" href="' + h(switchPath) + '" lang="' + swap +
+    '" hreflang="' + swap + '">' + (swap === 'en' ? 'English' : 'فارسی') + '</a>';
   const doc = (locale === 'en' ? englishShell : shell).replace(/<title>.*?<\/title>/, () => '<title>' + htmlEscape(title) + '</title>')
     .replace(/<meta name="description" content="[^"]*">/, () => '<meta name="description" content="' + htmlEscape(description) + '">')
     .replace('<!-- page-metadata -->', () => meta.join('\n'))
-    .replace('<!-- language-switch -->', () => '<a class="language-link" href="' + h(switchPath) + '" lang="' + swap +
-      '" hreflang="' + swap + '">' + (swap === 'en' ? 'English' : 'فارسی') + '</a>');
+    .replace('<!-- language-switch -->', () => languageLink('language-link'))
+    .replace('<!-- mobile-language-switch -->', () => languageLink('mobile-language-link'));
   const channels = [];
   if (/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(contactEmail ?? '')) {
     const email = htmlEscape(contactEmail);

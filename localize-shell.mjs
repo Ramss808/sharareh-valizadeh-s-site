@@ -16,7 +16,7 @@ const shellEnglish = {
   'شراره ولی زاده':'Sharareh Vali Zadeh',
   'روان‌شناسی و مشاوره حضوری، آنلاین و تلفنی':'In-person, online and phone counseling',
   'روان‌شناسی و مشاوره':'Psychology and counseling',
-  'پرش به محتوا':'Skip to content','ناوبری اصلی':'Main navigation','درباره من':'About','خدمات':'Services','مقالات':'Articles',
+  'پرش به محتوا':'Skip to content','ناوبری اصلی':'Main navigation','منوی اصلی':'Main menu','درباره من':'About','خدمات':'Services','مقالات':'Articles',
   'ویدیوها':'Videos','رویدادها':'Events','گرفتن نوبت':'Book a session',
   'فضایی برای<br><em>شنیدن و فهمیدن</em>':'A space to be<br><em>heard and understood</em>',
   'من شراره ولی زاده‌ام. در جلسات مشاوره، برای شناخت احساسات، الگوهای تکرارشونده و دشواری‌های رابطه‌ها وقت می‌گذاریم.':

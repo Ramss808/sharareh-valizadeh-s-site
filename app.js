@@ -21,12 +21,48 @@ const day = new Intl.DateTimeFormat(languageCode(locale), {timeZone:'Asia/Tehran
 const dateTime = timestamp => day.format(timestamp) + (locale === 'en' ? ' at ' : '، ساعت ') + clock.format(timestamp);
 const modalityLabels = {online:'آنلاین','in-person':'حضوری',phone:'تلفنی','couples-in-person':'زوج حضوری'};
 const faNumber = new Intl.NumberFormat(languageCode(locale));
+const mobileNavigation = matchMedia('(max-width: 820px)');
+
+function wireMobileNavigation() {
+  const button = document.querySelector('.mobile-menu-toggle');
+  const nav = document.querySelector('#site-navigation');
+  if (!button || !nav) return;
+
+  function setOpen(open) {
+    button.setAttribute('aria-expanded', String(open));
+    nav.hidden = mobileNavigation.matches && !open;
+  }
+
+  function syncBreakpoint() {
+    button.hidden = !mobileNavigation.matches;
+    setOpen(false);
+  }
+
+  button.addEventListener('click', () => setOpen(nav.hidden));
+  nav.addEventListener('click', event => {
+    if (!mobileNavigation.matches || !event.target.closest('a')) return;
+    button.focus({preventScroll:true});
+    setOpen(false);
+  });
+  document.addEventListener('click', event => {
+    if (mobileNavigation.matches && !nav.contains(event.target) && !button.contains(event.target)) setOpen(false);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !mobileNavigation.matches || nav.hidden) return;
+    setOpen(false);
+    button.focus({preventScroll:true});
+  });
+  mobileNavigation.addEventListener('change', syncBreakpoint);
+  syncBreakpoint();
+}
+
 function wireServicesMenu() {
   const menu = document.querySelector('#services-nav');
   if (!menu) return;
   const toggle = menu.querySelector('.services-nav-toggle');
   const categories = [...menu.querySelectorAll('.services-nav-category')];
   let current = null;
+  const desktopHover = event => !mobileNavigation.matches && event.pointerType === 'mouse';
 
   function setOpen(button, open) {
     button.setAttribute('aria-expanded', String(open));
@@ -47,26 +83,27 @@ function wireServicesMenu() {
   toggle.hidden = false;
   toggle.addEventListener('click', event => {
     const open = toggle.getAttribute('aria-expanded') === 'true';
-    const hovered = event.pointerType === 'mouse' && menu.matches(':hover');
+    const hovered = desktopHover(event) && menu.matches(':hover');
     if (!open || hovered) setOpen(toggle, true);
     else closeMenu();
   });
   menu.addEventListener('pointerenter', event => {
-    if (event.pointerType === 'mouse') setOpen(toggle, true);
+    if (desktopHover(event)) setOpen(toggle, true);
   });
   menu.addEventListener('pointerleave', event => {
-    if (event.pointerType === 'mouse' && !menu.contains(document.activeElement)) closeMenu();
+    if (desktopHover(event) && !menu.contains(document.activeElement)) closeMenu();
   });
   for (const button of categories) {
     button.addEventListener('click', event => {
-      select(current === button && event.pointerType !== 'mouse' ? null : button);
+      select(current === button && !desktopHover(event) ? null : button);
     });
     button.parentElement.addEventListener('pointerenter', event => {
-      if (event.pointerType === 'mouse') select(button);
+      if (desktopHover(event)) select(button);
     });
   }
   menu.addEventListener('focusout', event => {
-    if (!menu.contains(event.relatedTarget)) closeMenu();
+    const focusArea = mobileNavigation.matches ? menu.closest('nav') : menu;
+    if (!focusArea.contains(event.relatedTarget)) closeMenu();
   });
   menu.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || toggle.getAttribute('aria-expanded') !== 'true') return;
@@ -86,6 +123,7 @@ function wireServicesMenu() {
 }
 
 wireServicesMenu();
+wireMobileNavigation();
 
 const priceLabel = rial => faNumber.format(rial / 10) + ' ' + t('تومان');
 const durationLabel = minutes => faNumber.format(minutes) + ' ' + t('دقیقه');
