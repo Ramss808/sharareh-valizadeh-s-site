@@ -72,9 +72,22 @@ export function iranMobile(value) {
   return /^09[0-9]{9}$/.test(clean) ? clean : null;
 }
 
+const sharedSmsEndpoint = 'https://console.melipayamak.com/api/send/shared/';
+
+function sharedSmsConfig(env) {
+  const apiKey = env.MELI_CONSOLE_API_KEY?.trim() ?? '';
+  const bodyId = env.MELI_BOOKING_BODY_ID?.trim() ?? '';
+  if (!/^[a-zA-Z0-9_-]+$/.test(apiKey) || !/^[1-9][0-9]*$/.test(bodyId) ||
+      !Number.isSafeInteger(Number(bodyId))) return null;
+  return {apiKey, bodyId:Number(bodyId)};
+}
+
 function smsReady(env) {
-  return Boolean(env.MELI_WEB_USERNAME && env.MELI_WEB_PASSWORD && /^[0-9]{4,24}$/.test(env.MELI_SMS_FROM ?? '') &&
-    iranMobile(env.MANAGER_SMS_PHONE));
+  if (!iranMobile(env.MANAGER_SMS_PHONE)) return false;
+  if (env.MELI_CONSOLE_API_KEY !== undefined || env.MELI_BOOKING_BODY_ID !== undefined) {
+    return Boolean(sharedSmsConfig(env));
+  }
+  return Boolean(env.MELI_WEB_USERNAME && env.MELI_WEB_PASSWORD && /^[0-9]{4,24}$/.test(env.MELI_SMS_FROM ?? ''));
 }
 
 export function checkoutConfig(env, pathOrigin, isOwner, noPayment = false) {
@@ -160,6 +173,19 @@ export async function beginCheckout(env, url, isOwner, body, noPayment = false) 
   }
 }
 
+async function sendSharedSms(config, target, args) {
+  const response = await fetch(sharedSmsEndpoint + encodeURIComponent(config.apiKey), {
+    method:'POST', redirect:'error', signal:AbortSignal.timeout(10_000),
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({bodyId:config.bodyId, to:target, args})
+  });
+  if (!response.ok) return {state:'uncertain'};
+  const data = await response.json();
+  const receipt = String(data?.recId ?? '');
+  if (/^[1-9][0-9]*$/.test(receipt)) return {state:'submitted', providerRef:receipt};
+  return {state:/^(?:0|-[0-9]+)$/.test(receipt) ? 'failed' : 'uncertain'};
+}
+
 async function sendSms(env, row) {
   if (!smsReady(env)) return {state:'failed'};
   const target = row.recipient === 'customer' ? row.phone : iranMobile(env.MANAGER_SMS_PHONE);
@@ -167,6 +193,8 @@ async function sendSms(env, row) {
   const text = (row.recipient === 'customer' ? 'نوبت شما با شراره ولی زاده قطعی شد.' : 'نوبت جدید قطعی شد.') +
     '\n' + services[row.modality].label + '، ' + row.duration_minutes + ' دقیقه، ' + date + '\nکد پیگیری: ' + row.booking_ref;
   try {
+    const shared = sharedSmsConfig(env);
+    if (shared) return await sendSharedSms(shared, target, [date, row.booking_ref]);
     const response = await fetch(smsEndpoint, {
       method:'POST', redirect:'error', signal:AbortSignal.timeout(10_000),
       body:new URLSearchParams({
