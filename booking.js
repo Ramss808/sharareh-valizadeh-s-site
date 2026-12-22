@@ -71,8 +71,7 @@ function sharedSmsConfig(env, recipient) {
   const includeContact = recipient === 'manager' && Boolean(managerId);
   if (includeContact && (managerId === customerId || managerId === staffId)) return null;
   const bodyId = includeContact ? managerId : recipient === 'customer' ? customerId : staffId;
-  // The retired template promises final approval before the practice calls.
-  if (!bodyId || bodyId === '624900') return null;
+  if (!bodyId) return null;
   if (!/^[a-zA-Z0-9_-]+$/.test(apiKey) || !/^[1-9][0-9]*$/.test(bodyId) ||
       !Number.isSafeInteger(Number(bodyId))) return null;
   return {apiKey, bodyId:Number(bodyId), includeContact};
