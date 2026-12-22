@@ -98,15 +98,36 @@ export function checkoutConfig(env, pathOrigin, isOwner, noPayment = false) {
   return {enabled, noPayment, sandbox:mode === 'sandbox', services, amounts:enabled && !noPayment ? serviceAmounts : null};
 }
 
+class GatewayError extends Error {
+  constructor(diagnostic) {
+    super('Zarinpal request failed');
+    this.diagnostic = diagnostic;
+  }
+}
+
 async function gatewayCall(mode, action, body) {
   const host = gatewayHost[mode];
-  const response = await fetch(host + '/pg/v4/payment/' + action + '.json', {
-    method:'POST', redirect:'error', signal:AbortSignal.timeout(10_000),
-    headers:{'Content-Type':'application/json','Accept':'application/json'},
-    body:JSON.stringify(body)
-  });
-  const result = await response.json();
-  if (!response.ok || !result?.data) throw new Error('Zarinpal response unavailable');
+  let response;
+  try {
+    response = await fetch(host + '/pg/v4/payment/' + action + '.json', {
+      method:'POST', redirect:'error', signal:AbortSignal.timeout(10_000),
+      headers:{'Content-Type':'application/json','Accept':'application/json'},
+      body:JSON.stringify(body)
+    });
+  } catch (error) {
+    const code = error?.cause?.code;
+    if (error?.name === 'TimeoutError' || code === 'ETIMEDOUT' || code === 'UND_ERR_CONNECT_TIMEOUT') {
+      throw new GatewayError('ZP-TIMEOUT');
+    }
+    if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') throw new GatewayError('ZP-DNS');
+    throw new GatewayError('ZP-CONNECTION');
+  }
+
+  const result = await response.json().catch(() => null);
+  const providerCode = result?.errors?.code ?? result?.data?.code;
+  if (/^-[0-9]{1,4}$/.test(String(providerCode))) throw new GatewayError('ZP' + providerCode);
+  if (!response.ok) throw new GatewayError('ZP-HTTP-' + response.status);
+  if (!result?.data) throw new GatewayError('ZP-RESPONSE');
   return result.data;
 }
 
@@ -162,14 +183,19 @@ export async function beginCheckout(env, url, isOwner, body, noPayment = false) 
       merchant_id:env.ZARINPAL_MERCHANT_ID, amount, currency:'IRR',
       description:'پرداخت نوبت • ' + id, callback_url:callback.href
     });
-    if (Number(data.code) !== 100 || !authorityPattern.test(data.authority ?? '')) throw new Error('Rejected');
+    if (Number(data.code) !== 100 || !authorityPattern.test(data.authority ?? '')) throw new GatewayError('ZP-RESPONSE');
     const changed = await db.prepare("UPDATE payments SET authority = ?, state = 'pending' WHERE id = ? AND state = 'creating' AND hold_until > ?")
       .bind(data.authority, id, Date.now()).run();
-    if (!changed.meta.changes) throw new Error('Expired');
+    if (!changed.meta.changes) throw new GatewayError('ZP-HOLD');
     return {status:201, redirect:gatewayHost[mode] + '/pg/StartPay/' + data.authority};
-  } catch {
+  } catch (error) {
     await db.prepare("UPDATE payments SET state = 'failed' WHERE id = ? AND state = 'creating'").bind(id).run();
-    return {status:502,error:'ارتباط با زرین‌پال برقرار نشد. دوباره تلاش کنید.'};
+    const diagnostic = error instanceof GatewayError ? error.diagnostic : 'ZP-INTERNAL';
+    console.warn('Checkout request failed', diagnostic);
+    const message = diagnostic === 'ZP-HOLD'
+      ? 'مهلت رزرو تمام شد. دوباره زمان نوبت را انتخاب کنید.'
+      : 'شروع پرداخت ممکن نشد. اگر مشکل تکرار شد، کد خطا را به پشتیبانی بدهید.';
+    return {status:diagnostic === 'ZP-HOLD' ? 409 : 502,error:message + ' (' + diagnostic + ')'};
   }
 }
 
