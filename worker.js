@@ -2,7 +2,7 @@ import { specialtyDescription, specialtiesPage, specialtiesMenu, specialtyTopics
 import { languageCode, localePath, textFor, localized, persianContent, translation } from './localization.js';
 import { clean, validId, htmlEscape, publishedEvents, saveEvent, registerEvent, eventCards, eventDetails, publishedVideos, videoPlayer, sourceLink, saveVideo, serveVideo, videoLimit, localizedVideo, eventFields } from './publishing.js';
 import { standaloneAdmin } from './access.js';
-import { beginCheckout, checkoutConfig, completeCheckout, dispatchBookingSms, reconcilePayment, availableSlot, serviceFor, isScheduledStart, scheduledSlots } from './checkout.js';
+import { reserveAppointment, bookingWarnings, dispatchBookingSms, services, availableSlot, serviceFor, isScheduledStart, scheduledSlots } from './booking.js';
 import { assets } from './assets.generated.js';
 
 const MINUTE = 60_000;
@@ -93,16 +93,6 @@ function sessionResponse(token, age) {
   const response = json({ok:true});
   response.headers.append('Set-Cookie', sessionName + '=' + token + '; Path=/; Max-Age=' + age + '; HttpOnly; Secure; SameSite=Strict');
   return response;
-}
-
-function testBookingsAvailable(env) {
-  return env.BOOKING_LIVE !== 'true' && env.ZARINPAL_MODE !== 'sandbox';
-}
-
-async function canUseSandbox(request, env) {
-  if (env.ZARINPAL_MODE !== 'sandbox') return false;
-  if (env.ADMIN_IDENTITY_PROVIDER === 'local-password') return isAdmin(request, env);
-  return Boolean(await adminIdentity(request, env));
 }
 
 async function adminSession(request, env, action, password) {
@@ -357,24 +347,6 @@ async function renderPage(request, env, url, ctx) {
     title = heading + ' | ' + name;
     description = path === '/booking' ? t('تقویم شمسی نوبت‌های مشاوره روان‌شناسی حضوری، آنلاین و تلفنی با شراره ولی زاده.') : 'پنل مدیریت سایت شراره ولی زاده.';
     main = '<section class="wrap page"><h1>' + heading + '</h1><p>' + description + '</p></section>';
-  } else if (path === '/booking/return') {
-    status = 200;
-    title = t('نتیجه پرداخت') + ' | ' + name;
-    description = t('وضعیت پرداخت و نوبت مشاوره.');
-    const result = request.method === 'HEAD' ? {state:'invalid'} : await completeCheckout(env, url, ctx);
-    const messages = {
-      paid:result.mode === 'sandbox' ? 'پرداخت آزمایشی تأیید شد و نوبت آزمایشی ثبت شد.' : 'پرداخت تأیید شد و نوبت شما قطعی است.',
-      review:'پرداخت تأیید شد اما وقت قطعی نشد. کد زیر را برای پیگیری نگه دارید.',
-      pending:'تأیید پرداخت هنوز انجام نشده است. اگر پرداخت کرده‌اید، همین صفحه را دوباره بررسی کنید.',
-      cancelled:'پرداخت تکمیل نشد. وقت پس از پایان مهلت پرداخت دوباره آزاد می‌شود.',
-      invalid:'درخواست پرداخت پیدا نشد.'
-    };
-    const reference = result.id ? '<p>' + t('کد پیگیری') + ' <bdi dir="ltr">' + htmlEscape(result.id) + '</bdi></p>' : '';
-    const appointment = result.state === 'paid' ? '<p class="notice"><strong>' + htmlEscape(receiptDates[locale].format(result.startsAt)) +
-      '</strong><br>' + htmlEscape(t(serviceFor(result.modality).label) + ' · ' + receiptNumbers[locale].format(result.duration) + ' ' + t('دقیقه')) + '</p>' : '';
-    main = '<section class="wrap page"><h1>' + t('نتیجه پرداخت') + '</h1><p>' + t(messages[result.state]) + '</p>' + appointment + reference +
-      (result.state === 'pending' ? '<p><a class="quiet" href="' + htmlEscape(url.pathname + url.search) + '">' + t('بررسی دوباره پرداخت') + '</a></p>' : '') +
-      '<a class="quiet" href="' + route('/booking') + '">' + t('بازگشت به تقویم') + '</a></section>';
   } else if (path === '/events') {
     title = t('برد رویدادها و کارگاه‌های روان‌شناسی') + ' | ' + name;
     description = t('رویدادها، کارگاه‌ها و نشست‌های حضوری و آنلاین شراره ولی زاده.');
@@ -459,10 +431,10 @@ async function renderPage(request, env, url, ctx) {
     main = '<section class="wrap page" data-rendered="true"><h1>' + t('صفحه پیدا نشد') + '</h1><a class="quiet" href="' +
       route('/') + '">' + t('صفحه اصلی') + '</a></section>';
   }
-  const indexable = allowIndex && !requestedService && status === 200 && path !== therapyRoom && path !== '/manage' && path !== '/booking/return' && (locale === 'fa' || alternate);
+  const indexable = allowIndex && !requestedService && status === 200 && path !== therapyRoom && path !== '/manage' && (locale === 'fa' || alternate);
   let html = null;
   if (request.method !== 'HEAD') {
-    html = pageHtml({title,description,main,origin,path,indexable,article,event,locale,alternate,query:path === '/booking/return' || requestedService ? url.search : '',
+    html = pageHtml({title,description,main,origin,path,indexable,article,event,locale,alternate,query:requestedService ? url.search : '',
       contactEmail:env.PUBLIC_CONTACT_EMAIL ?? 'sharareh.valizadeh3782@gmail.com',contactTelegram:env.PUBLIC_CONTACT_TELEGRAM})
       .replace('<!-- specialties-menu -->', () => specialtiesMenu(locale, serviceLinks));
     if (homeContent) {
@@ -479,7 +451,7 @@ async function renderPage(request, env, url, ctx) {
     status,
     headers:{...responseHeaders,'Content-Type':'text/html; charset=utf-8','Content-Language':locale,
       'Content-Security-Policy':"default-src 'self'; frame-src https://www.aparat.com https://www.youtube-nocookie.com; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'self'",
-      'Cache-Control':path === '/booking/return' || path === therapyRoom ? 'no-store' : 'no-cache', 'X-Robots-Tag':indexable ? 'index, follow' : 'noindex, nofollow'}
+      'Cache-Control':path === therapyRoom ? 'no-store' : 'no-cache', 'X-Robots-Tag':indexable ? 'index, follow' : 'noindex, nofollow'}
   });
 }
 
@@ -518,15 +490,12 @@ async function api(request, env, url, ctx) {
       const now = Date.now();
       const {results} = await db.prepare(`
         ${scheduledSlots('?1')}
-        SELECT s.starts_at FROM planned_slots AS s WHERE ${availableSlot('?2', '?1')}
+        SELECT s.starts_at FROM planned_slots AS s WHERE ${availableSlot('?2')}
         ORDER BY s.starts_at
       `).bind(now, service.minutes).all();
       return json(results);
     }
-    if (path === '/api/checkout') {
-      const noPayment = testBookingsAvailable(env) && await isAdmin(request, env);
-      return json(checkoutConfig(env, url.origin, await canUseSandbox(request, env), noPayment));
-    }
+    if (path === '/api/booking-options') return json({services});
     if (path === '/api/articles') return json((await publishedArticles(db)).map(({id,title,category,summary,updated_at}) =>
       ({id,title,category,summary,updated_at})));
     if (path.startsWith('/api/articles/')) {
@@ -557,26 +526,20 @@ async function api(request, env, url, ctx) {
     if (path === '/api/admin') {
       if (!await isAdmin(request, env)) return failure('برای دسترسی، پنل را با رمز باز کنید.', 403);
       const now = Date.now();
-      const [slots, articles, reviews, sms, pending, closed] = await db.batch([
+      const [slots, articles, sms, closed] = await db.batch([
         db.prepare(`
-          SELECT s.starts_at,s.length_minutes,b.duration_minutes,b.modality,b.name,b.phone,b.reference,b.is_test,p.mode,p.gateway_ref,r.meet_code,r.guest_token,
-            EXISTS (SELECT 1 FROM payments AS hold WHERE hold.starts_at = s.starts_at
-              AND hold.state IN ('creating','pending') AND hold.hold_until > ?) AS held
+          SELECT s.starts_at,s.length_minutes,b.duration_minutes,b.modality,b.name,b.phone,b.reference,b.is_test,r.meet_code,r.guest_token
           FROM slots AS s LEFT JOIN bookings AS b ON s.starts_at = b.slot_start
-          LEFT JOIN payments AS p ON b.reference = p.id
           LEFT JOIN therapy_rooms AS r ON b.reference = r.booking_ref
           WHERE s.starts_at + COALESCE(b.duration_minutes, 0) * 60000 > ? ORDER BY s.starts_at DESC
-        `).bind(now, now),
+        `).bind(now),
         db.prepare('SELECT * FROM articles ORDER BY updated_at DESC'),
-        db.prepare("SELECT id,starts_at,name,phone,amount_rial,gateway_ref FROM payments WHERE state = 'review' AND mode = 'live' ORDER BY created_at DESC"),
-        db.prepare("SELECT booking_ref,recipient,CASE WHEN state = 'sending' AND updated_at < ? THEN 'uncertain' ELSE state END AS state FROM booking_sms")
+        db.prepare("SELECT booking_ref,recipient,CASE WHEN state = 'sending' AND updated_at < ? THEN 'uncertain' ELSE state END AS state FROM booking_notifications")
           .bind(now - MINUTE),
-        db.prepare("SELECT id,starts_at,amount_rial,mode,hold_until FROM payments WHERE state = 'pending' ORDER BY created_at DESC LIMIT 50"),
         db.prepare('SELECT starts_at FROM closed_slots WHERE starts_at > ? ORDER BY starts_at').bind(now)
       ]);
-      const {enabled,sandbox} = checkoutConfig(env, url.origin, true);
-      const readiness = {enabled,sandbox,noPayment:testBookingsAvailable(env)};
-      return json({slots:slots.results, articles:articles.results, reviews:reviews.results, sms:sms.results, pending:pending.results,closed:closed.results,services:serviceTopics,readiness});
+      return json({slots:slots.results, articles:articles.results, sms:sms.results, closed:closed.results,
+        services:serviceTopics, warnings:bookingWarnings(env)});
     }
     return failure('صفحه پیدا نشد.', 404);
   }
@@ -653,17 +616,8 @@ async function api(request, env, url, ctx) {
   const start = body.starts_at;
   const now = Date.now();
   if (path === '/api/bookings') {
-    const noPayment = body.noPayment === true;
-    if (noPayment && (!testBookingsAvailable(env) || !await isAdmin(request, env))) {
-      return failure('رزرو آزمایشی بدون پرداخت در دسترس نیست.', 403);
-    }
-    const {status, error, redirect, reference} = await beginCheckout(env, url, await canUseSandbox(request, env), body, noPayment);
-    return error ? failure(error, status) : json(noPayment ? {reference} : {redirect}, status);
-  }
-  if (path === '/api/admin/payments/reconcile') {
-    const result = await reconcilePayment(env, clean(body.reference), ctx);
-    if (result.state === 'invalid') return failure('پرداخت در انتظار تأیید پیدا نشد.', 404);
-    return json({state:result.state});
+    const {status, error, reference} = await reserveAppointment(env, body, ctx);
+    return error ? failure(error, status) : json({reference}, status);
   }
   if (path === '/api/admin/sms/retry') {
     if (!validId.test(clean(body.reference))) return failure('کد پیگیری معتبر نیست.');
@@ -678,20 +632,18 @@ async function api(request, env, url, ctx) {
     const result = await db.prepare(`
       INSERT INTO slots (starts_at,length_minutes)
       SELECT ?1,?2 WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE slot_start = ?1)
-        AND NOT EXISTS (SELECT 1 FROM payments WHERE starts_at = ?1 AND state IN ('creating','pending') AND hold_until > ?3)
       ON CONFLICT(starts_at) DO UPDATE SET length_minutes = excluded.length_minutes
-    `).bind(start, length, now).run();
-    return result.meta.changes ? json({ok:true}) : failure('این زمان رزرو شده یا پرداخت آن در جریان است.', 409);
+    `).bind(start, length).run();
+    return result.meta.changes ? json({ok:true}) : failure('این زمان رزرو شده است.', 409);
   }
   if (path === '/api/admin/slots/remove') {
     if (!isScheduledStart(start, now)) return failure('یک ساعت شروع معتبر انتخاب کنید.');
     const result = await db.prepare(`
       INSERT INTO closed_slots (starts_at)
       SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE slot_start = ?1)
-        AND NOT EXISTS (SELECT 1 FROM payments WHERE starts_at = ?1 AND state IN ('creating','pending') AND hold_until > ?2)
       ON CONFLICT(starts_at) DO NOTHING
-    `).bind(start, now).run();
-    return result.meta.changes ? json({ok:true}) : failure('این ساعت بسته است، رزرو شده یا پرداخت آن در جریان است.', 409);
+    `).bind(start).run();
+    return result.meta.changes ? json({ok:true}) : failure('این ساعت بسته یا رزرو شده است.', 409);
   }
   if (path === '/api/admin/slots/reopen') {
     if (!isScheduledStart(start, now)) return failure('یک ساعت شروع معتبر انتخاب کنید.');
@@ -702,9 +654,8 @@ async function api(request, env, url, ctx) {
     if (!validId.test(clean(body.reference))) return failure('کد پیگیری معتبر نیست.');
     const result = await db.prepare(`
       DELETE FROM bookings WHERE reference = ?
-      AND NOT EXISTS (SELECT 1 FROM payments WHERE id = bookings.reference AND mode = 'live' AND state = 'paid')
     `).bind(body.reference).run();
-    return result.meta.changes ? json({ok:true}) : failure('رزرو پیدا نشد یا پرداخت قطعی دارد و نیازمند رسیدگی مالی است.', 409);
+    return result.meta.changes ? json({ok:true}) : failure('رزرو پیدا نشد.', 409);
   }
   if (path === '/api/admin/articles') {
     const title = clean(body.title);

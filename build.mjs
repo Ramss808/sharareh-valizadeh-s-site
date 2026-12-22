@@ -38,7 +38,7 @@ const specialties = (await readFile('services.js','utf8')).replace(/^export /gm,
 const localeModule = (await readFile('localization.js','utf8')).replace(/^export /gm, '');
 const adminAccess = (await readFile('access.js','utf8')).replace(/^export /gm, '');
 const publishing = (await readFile('publishing.js','utf8')).replace(/^import .*;\n/gm, '').replace(/^export /gm, '');
-const checkout = (await readFile('checkout.js','utf8')).replace(/^export /gm, '');
+const booking = (await readFile('booking.js','utf8')).replace(/^export /gm, '');
 const worker = (await readFile('worker.js','utf8')).replace(
   /^import \{ .* \} from '\.\/services\.js';/m, () => specialties
 ).replace(
@@ -46,7 +46,7 @@ const worker = (await readFile('worker.js','utf8')).replace(
 ).replace(
   /^import \{ .* \} from '\.\/publishing\.js';/m, () => publishing
 ).replace(
-  /^import \{ .* \} from '\.\/checkout\.js';/m, () => checkout
+  /^import \{ .* \} from '\.\/booking\.js';/m, () => booking
 ).replace(
   /^import \{ standaloneAdmin \} from '\.\/access\.js';/m, () => adminAccess
 ).replace(

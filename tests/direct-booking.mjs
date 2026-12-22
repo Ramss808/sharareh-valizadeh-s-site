@@ -1,0 +1,26 @@
+import site from '../dist/server/index.js';
+import {openDatabase} from '../parspack/storage.mjs';
+import {mkdtemp} from 'node:fs/promises';
+import assert from 'node:assert/strict';
+const DB=await openDatabase(await mkdtemp('/tmp/rs-')); const origin='https://shararehvalizadeh.com';const env={DB,SITE_ORIGIN:origin,MELI_CONSOLE_API_KEY:'fake',MELI_BOOKING_BODY_ID:'123456',MANAGER_SMS_PHONE:'09111111111',COUNSELOR_SMS_PHONE:'09222222222',ADMIN_IDENTITY_PROVIDER:'local-password'};
+let calls=[],tasks=[];globalThis.fetch=async (u,o)=>{calls.push(JSON.parse(o.body));return Response.json({recId:12345678})};
+const req=(path,body)=>site.fetch(new Request(origin+'/api/'+path,body?{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)}:{}),env,{waitUntil(t){tasks.push(t)}});
+const slots=async()=>await (await req('slots?modality=online')).json();
+const items=await slots();
+const b={name:'نمونه',phone:'+989333333333',modality:'online',starts_at:items[5].starts_at};
+let r=await Promise.all([req('bookings',b),req('bookings',b)]);
+assert.deepEqual(r.map(s=>s.status).sort(),[201,409]);await Promise.all(tasks);
+assert.equal(calls.length,3); assert.equal(new Set(calls.map(s=>s.to)).size,3);
+assert.ok(calls.every(s=>s.args.length===2 && s.args[1]===calls[0].args[1]));
+assert.ok(!(await slots()).some(s=>s.starts_at===b.starts_at));
+env.COUNSELOR_SMS_PHONE=env.MANAGER_SMS_PHONE;
+assert.equal((await req('bookings',{...b,modality:'in-person',starts_at:items[6].starts_at})).status,201);
+await Promise.all(tasks);assert.equal(calls.length,5);
+env.MELI_BOOKING_BODY_ID='624900';
+assert.equal((await req('bookings',{...b,modality:'phone',starts_at:items[7].starts_at})).status,201);
+await Promise.all(tasks);assert.equal(calls.length,5);
+assert.equal((await DB.prepare("SELECT * FROM booking_notifications WHERE state = 'failed'").all()).results.length,2);
+assert.equal((await req('bookings',{...b,starts_at:items[8].starts_at})).status,429);
+await DB.prepare('DELETE FROM bookings').run();
+assert.equal((await DB.prepare('SELECT * FROM booking_notifications').all()).results.length,0);
+console.log('PASS')

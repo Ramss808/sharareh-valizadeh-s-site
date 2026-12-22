@@ -8,7 +8,6 @@
     "ADMIN_IDENTITY_PROVIDER": "cloudflare-access",
     "CF_ACCESS_ISSUER": "https://YOUR-TEAM.cloudflareaccess.com",
     "CF_ACCESS_AUDIENCE": "YOUR-ACCESS-APPLICATION-AUDIENCE",
-    "BOOKING_LIVE": "false",
     "SEO_PUBLIC": "false"
   },
   "r2_buckets": [{ "binding": "VIDEOS", "bucket_name": "sharareh-vali-zadeh-videos" }],

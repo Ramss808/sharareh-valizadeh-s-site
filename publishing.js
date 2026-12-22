@@ -1,5 +1,5 @@
 import { localized, localePath, languageCode, persianContent, textFor, translation } from './localization.js';
-import { iranMobile } from './checkout.js';
+import { iranMobile } from './booking.js';
 
 export function clean(value) { return typeof value === 'string' ? value.trim() : ''; }
 export const validId = /^[a-z0-9-]{1,64}$/;
