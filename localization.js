@@ -4,7 +4,7 @@ const english = {
   'نوع جلسه و یکی از وقت‌های آزاد تقویم را انتخاب کنید.':'Choose a session type and an available time.',
   'نوع جلسه':'Session type','روز و ساعت':'Date and time','در حال دریافت وقت‌ها…':'Finding available appointments…',
   'خلاصه نوبت':'Appointment summary','اطلاعات تماس':'Contact details','نام و نام خانوادگی':'Full name',
-  'شماره همراه ایرانی':'Iranian mobile number','نام و شماره شما برای هماهنگی جلسه در پنل مدیر ثبت می‌شود.':'Your name and number are shared with the practice to coordinate your appointment.',
+  'شماره همراه ایرانی':'Iranian mobile number','نام و شماره تماس شما برای هماهنگی جلسه در پنل ثبت و با پیامک برای مدیر ارسال می‌شود.':'Your name and phone number are saved in the practice dashboard and sent to the manager by SMS to coordinate your appointment.',
   'ثبت درخواست نوبت':'Reserve appointment','پیش از رزرو':'Before you book',
   'تاریخ‌ها شمسی و ساعت‌ها به وقت ایران هستند. ساعت کاری هر روز از ۸:۰۰ تا ۲۴:۰۰ است. آخرین نوبت ساعت ۲۳:۰۰ شروع می‌شود. هر نوبت یک ساعت کامل از تقویم مشترک را می‌گیرد.':
     'All times are in Tehran local time. Hours are 8:00 AM to midnight daily. The last appointment starts at 11:00 PM. Each booking reserves one hour on the shared calendar.',

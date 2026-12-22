@@ -65,13 +65,17 @@ const sharedSmsEndpoint = 'https://console.melipayamak.com/api/send/shared/';
 
 function sharedSmsConfig(env, recipient) {
   const apiKey = env.MELI_CONSOLE_API_KEY?.trim() ?? '';
-  const bodyId = (recipient === 'customer' ? env.MELI_BOOKING_BODY_ID :
-    env.MELI_STAFF_BODY_ID || env.MELI_BOOKING_BODY_ID)?.trim();
+  const customerId = env.MELI_BOOKING_BODY_ID?.trim();
+  const staffId = env.MELI_STAFF_BODY_ID?.trim() || customerId;
+  const managerId = env.MELI_MANAGER_BODY_ID?.trim();
+  const includeContact = recipient === 'manager' && Boolean(managerId);
+  if (includeContact && (managerId === customerId || managerId === staffId)) return null;
+  const bodyId = includeContact ? managerId : recipient === 'customer' ? customerId : staffId;
   // The retired template promises final approval before the practice calls.
   if (!bodyId || bodyId === '624900') return null;
   if (!/^[a-zA-Z0-9_-]+$/.test(apiKey) || !/^[1-9][0-9]*$/.test(bodyId) ||
       !Number.isSafeInteger(Number(bodyId))) return null;
-  return {apiKey, bodyId:Number(bodyId)};
+  return {apiKey, bodyId:Number(bodyId), includeContact};
 }
 
 
@@ -85,7 +89,9 @@ function staffNumbers(env) {
 export function bookingWarnings(env) {
   const issues = [];
   if (!sharedSmsConfig(env, 'customer')) issues.push('کلید ملی‌پیامک و الگوی جدید ثبت درخواست را بررسی کنید.');
-  if (!sharedSmsConfig(env, 'manager') && env.MELI_STAFF_BODY_ID) issues.push('شناسه الگوی کارکنان را بررسی کنید.');
+  if (!env.MELI_MANAGER_BODY_ID?.trim()) issues.push('برای دریافت نام و تلفن مراجع در پیامک مدیر، MELI_MANAGER_BODY_ID را تنظیم کنید.');
+  else if (!sharedSmsConfig(env, 'manager')) issues.push('کد الگوی اختصاصی مدیر و کلید ملی‌پیامک را بررسی کنید.');
+  if (!sharedSmsConfig(env, 'counselor') && env.MELI_STAFF_BODY_ID) issues.push('شناسه الگوی کارکنان را بررسی کنید.');
   const {manager,counselor} = staffNumbers(env);
   if (!manager) issues.push('شماره مدیر را تنظیم کنید.');
   if (!counselor) issues.push('شماره مشاور را تنظیم کنید.');
@@ -160,7 +166,11 @@ async function sendSms(env, row) {
   const target = row.recipient === 'customer' ? row.phone : staffNumbers(env)[row.recipient];
   if (!config || !target) return {state:'failed'};
   try {
-    return await sendSharedSms(config, target, [appointmentDate.format(row.starts_at), row.booking_ref]);
+    const when = appointmentDate.format(row.starts_at);
+    const args = config.includeContact
+      ? [row.name.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\s]+/gu, ' ').trim(), row.phone, when]
+      : [when, row.booking_ref];
+    return await sendSharedSms(config, target, args);
   } catch {
     return {state:'uncertain'};
   }
@@ -169,7 +179,7 @@ async function sendSms(env, row) {
 export async function dispatchBookingSms(env, reference, retry = false) {
   const db = env.DB;
   const {results} = await db.prepare(`
-    SELECT s.booking_ref,s.recipient,b.slot_start AS starts_at,b.phone
+    SELECT s.booking_ref,s.recipient,b.slot_start AS starts_at,b.phone,b.name
     FROM booking_notifications AS s JOIN bookings AS b ON b.reference = s.booking_ref
     WHERE s.booking_ref = ? AND s.state IN ('queued', ?)
   `).bind(reference, retry ? 'failed' : 'queued').all();

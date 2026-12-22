@@ -1,4 +1,4 @@
-import { languageCode, textFor, tryErrorText } from '/localization.js?v=2';
+import { languageCode, textFor, tryErrorText } from '/localization.js?v=3';
 import { mountContentAdmin } from '/content-admin.js?v=2';
 import { iranDay, mountCalendar } from '/calendar.js?v=2';
 
@@ -200,7 +200,7 @@ async function bookingPage() {
           <fieldset id="contact" hidden><legend>${t('اطلاعات تماس')}</legend>
             <label class="field">${t('نام و نام خانوادگی')}<input name="name" required minlength="2" maxlength="100" autocomplete="name"></label>
             <label class="field">${t('شماره همراه ایرانی')}<input name="phone" type="tel" required maxlength="26" dir="ltr" autocomplete="tel"></label>
-            <p class="note">${t('نام و شماره شما برای هماهنگی جلسه در پنل مدیر ثبت می‌شود.')}</p>
+            <p class="note">${t('نام و شماره تماس شما برای هماهنگی جلسه در پنل ثبت و با پیامک برای مدیر ارسال می‌شود.')}</p>
             <button class="btn" type="submit">${t('ثبت درخواست نوبت')}</button>
           </fieldset>
         </section>
