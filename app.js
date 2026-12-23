@@ -21,7 +21,7 @@ const day = new Intl.DateTimeFormat(languageCode(locale), {timeZone:'Asia/Tehran
 const dateTime = timestamp => day.format(timestamp) + (locale === 'en' ? ' at ' : '، ساعت ') + clock.format(timestamp);
 const modalityLabels = {online:'آنلاین','in-person':'حضوری',phone:'تلفنی','couples-in-person':'زوج حضوری'};
 const faNumber = new Intl.NumberFormat(languageCode(locale));
-const mobileNavigation = matchMedia('(max-width: 820px)');
+const mobileNavigation = matchMedia('(max-width: 1160px)');
 
 function wireMobileNavigation() {
   const button = document.querySelector('.mobile-menu-toggle');

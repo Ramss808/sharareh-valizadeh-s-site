@@ -1,0 +1,40 @@
+import site from '../dist/server/index.js';
+import {openDatabase} from '../parspack/storage.mjs';
+import {mkdtemp} from 'node:fs/promises';
+import assert from 'node:assert/strict';
+
+const DB = await openDatabase(await mkdtemp('/tmp/search-'));
+const origin = 'https://shararehvalizadeh.com';
+const env = {DB, SITE_ORIGIN:origin, SEO_PUBLIC:'false'};
+const get = (path, method='GET') => site.fetch(new Request(new URL(path,origin),{method}),env,{});
+assert.match(await (await get('/robots.txt')).text(), /Disallow: \/\s*$/);
+assert.equal((await get('/sitemap.xml')).status,404);
+assert.match((await get('/')).headers.get('X-Robots-Tag'),/^noindex/);
+env.SEO_PUBLIC='true';
+assert.ok((await (await get('/robots.txt')).text()).includes('Sitemap: '+origin+'/sitemap.xml'));
+for (const path of ['/manage','/therapy-room','/en/therapy-room','/api/booking-options','/missing']) {
+  assert.match((await get(path)).headers.get('X-Robots-Tag'),/^noindex/,path);
+}
+assert.equal((await get('/services/')).headers.get('location'), origin+'/services');
+const xml = await (await get('/sitemap.xml')).text();
+const urls = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m=>m[1]);
+assert.ok(urls.includes(origin+'/') && urls.includes(origin+'/en') && urls.includes(origin+'/services'));
+assert.equal(new Set(urls).size,urls.length);
+const links=new Set();
+for (const url of urls) {
+  const page = await get(url);
+  assert.equal(page.status,200,url);
+  assert.match(page.headers.get('X-Robots-Tag'),/^index, follow/,url);
+  const html=await page.text();
+  assert.ok(html.includes('rel="canonical" href="'+url+'"'),url);
+  assert.equal([...html.matchAll(/<h1\b/g)].length,1,url);
+  const graph=JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1])['@graph'];
+  assert.ok(graph.some(x=>x['@type']==='Person'),url);
+  if(url===origin+'/') {
+    assert.ok(graph.some(x=>x['@type']==='LocalBusiness' && x.address.addressLocality==='مشهد' && !x.founder));
+    assert.ok(html.includes('شراره ولیزاده') && html.includes('روانشناس در مشهد'));
+  }
+  for(const [,target] of html.matchAll(/<a [^>]*href="(\/[^"]*)"/g)) links.add(target.split('#')[0]);
+}
+for(const link of links) assert.ok((await get(link,'HEAD')).status<400,link);
+console.log(urls.length,'indexable pages and',links.size,'internal links passed');

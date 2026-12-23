@@ -37,7 +37,7 @@ const responseHeaders = {
 };
 
 function json(data, status = 200) {
-  return Response.json(data, {status, headers: {...responseHeaders, 'Cache-Control': 'no-store'}});
+  return Response.json(data, {status, headers: {...responseHeaders, 'Cache-Control': 'no-store', 'X-Robots-Tag':'noindex, nofollow'}});
 }
 
 function failure(error, status = 400) {
@@ -205,8 +205,30 @@ const siteName = 'شراره ولی زاده';
 const therapyRoom = '/therapy-room';
 const guestTokenPattern = /^[a-f0-9]{64}$/;
 const meetCodePattern = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
-const homeTitle = siteName + ' | روان‌شناس در مشهد و مشاوره آنلاین';
-const homeDescription = 'شراره ولی زاده، روان‌شناس در مشهد، بلوار خیام. مشاوره فردی و زوج، نوبت حضوری، آنلاین و تلفنی، مطالب و رویدادهای روان‌شناسی.';
+const homeTitle = 'شراره ولیزاده | روانشناس در مشهد، مشاوره فردی و زوج‌درمانی';
+const homeDescription = 'شراره ولی‌زاده، روان‌شناس با رویکرد طرحواره‌درمانی و پروانه ۲۲۴۵۴. مشاوره فردی و زوج‌درمانی در بلوار خیام مشهد، جلسات آنلاین و تلفنی و رزرو نوبت.';
+const street = {
+  fa:'بلوار خیام، خیام جنوبی ۱۱، حاشیه خیابان ریس، پلاک ۵۶، طبقه همکف',
+  en:'Ground floor, No. 56, Reis Street, Khayyam Jonubi 11, Khayyam Boulevard'
+};
+
+function visitSection(locale) {
+  const en = locale === 'en';
+  const address = en ? street.en + ', Mashhad' : 'مشهد، ' + street.fa;
+  const duration = key => new Intl.NumberFormat(languageCode(locale)).format(services[key].minutes);
+  const map = 'https://www.google.com/maps/search/?api=1&amp;query=' + encodeURIComponent('مشهد، ' + street.fa);
+  return `<section class="visit" id="visit"><div class="wrap visit-grid">
+    <div><p class="eyebrow"><span></span>${en ? 'Plan your visit' : 'راهنمای مراجعه'}</p>
+    <h2>${en ? 'In-person counseling in Mashhad' : 'مشاوره حضوری در مشهد'}</h2>
+    <address>${address}</address>
+    <div class="actions"><a class="quiet" href="${map}">${en ? 'Find the address on Google Maps' : 'جست‌وجوی نشانی در نقشه'}</a>
+    <a class="quiet" href="tel:+989151163782"><bdi dir="ltr">${en ? '+98 915 116 3782' : '۰۹۱۵۱۱۶۳۷۸۲'}</bdi></a></div></div>
+    <div><p>${en ? `Individual appointments last ${duration('in-person')} minutes and are available in person, online or by phone. In-person couples sessions last ${duration('couples-in-person')} minutes. After you select a time, the practice will call to confirm.` :
+    `جلسه فردی ${duration('in-person')} دقیقه است و می‌توانید حضوری، آنلاین یا تلفنی با شراره ولی‌زاده گفت‌وگو کنید. جلسه زوج‌درمانی حضوری ${duration('couples-in-person')} دقیقه است. بعد از ثبت درخواست، برای تأیید نهایی با شما تماس می‌گیریم.`}</p>
+    <div class="actions"><a class="btn" href="${localePath(locale,'/booking')}">${en ? 'View fees and availability' : 'مشاهده تعرفه و وقت‌های آزاد'}</a></div></div>
+    </div></section>`;
+}
+
 const decodeAsset = asset => Uint8Array.from(atob(asset.data), char => char.charCodeAt(0));
 const shell = new TextDecoder().decode(decodeAsset(assets['/']));
 const englishShell = new TextDecoder().decode(decodeAsset({data:englishShellData}));
@@ -239,21 +261,41 @@ function pageHtml({title, description, main, origin, path, indexable, article, e
     }
     meta.push('<link rel="canonical" href="' + canonical + '">', '<meta property="og:url" content="' + canonical + '">');
     const portrait = assets['/sharareh-vali-zadeh.jpg'] ? origin + '/sharareh-vali-zadeh.jpg' : null;
-    if (portrait) meta.push('<meta property="og:image" content="' + htmlEscape(portrait) + '">');
-    const person = {'@type':'Person', '@id':origin + '/#sharareh', name:profileName, url:origin + localePath(locale,'/'), jobTitle:t('روان‌شناس'), alternateName:locale === 'en' ? ['Sharareh Valizadeh','Sharareh Valizade'] : ['شراره ولیزاده','شراره ولی‌زاده']};
+    if (portrait) meta.push('<meta name="twitter:card" content="summary_large_image">','<meta property="og:image:alt" content="' + h(profileName) + '">','<meta property="og:image" content="' + htmlEscape(portrait) + '">');
+    const person = {'@type':'Person', '@id':origin + '/#sharareh', name:profileName, url:origin + localePath(locale,'/'), jobTitle:t('روان‌شناس'), alternateName:['Sharareh Valizadeh','Sharareh Valizade','شراره ولیزاده','شراره ولی‌زاده'],
+      knowsAbout:locale === 'en' ? ['Schema therapy','Couples therapy','Individual counseling'] : ['طرحواره‌درمانی','زوج‌درمانی','مشاوره فردی'],
+      hasCredential:{'@type':'EducationalOccupationalCredential',identifier:'22454',
+        name:locale === 'en' ? 'Professional practice license No. 22454' : 'پروانه اشتغال تخصصی شماره ۲۲۴۵۴'}};
     if (portrait) person.image = portrait;
     const practice = {'@type':'LocalBusiness', '@id':origin + '/#practice', name:profileName + ' | ' + t('مشاوره روان‌شناسی'),
       url:origin + '/', telephone:'+989151163782', address:{'@type':'PostalAddress', addressCountry:'IR',
         addressRegion:locale === 'en' ? 'Razavi Khorasan' : 'خراسان رضوی',addressLocality:locale === 'en' ? 'Mashhad' : 'مشهد',
-        streetAddress:locale === 'en' ? 'Ground floor, No. 56, Reis Street, Khayyam Jonubi 11, Khayyam Boulevard' : 'بلوار خیام، خیام جنوبی ۱۱، حاشیه خیابان ریس، پلاک ۵۶، طبقه همکف'},
-      founder:{'@id':person['@id']}};
+        streetAddress:street[locale]},
+      areaServed:{'@type':'City',name:locale === 'en' ? 'Mashhad' : 'مشهد'}};
     if (portrait) practice.image = portrait;
     const structured = [{'@type':'WebSite', '@id':origin + '/#website', name:profileName, url:origin + localePath(locale,'/'), inLanguage:languageCode(locale)}, person];
-    if (path === '/') structured.push(practice);
+    if (path === '/' || path === '/services') {
+      person.workLocation = {'@id':practice['@id']};
+      structured.push(practice, {
+        '@type':'Service','@id':origin + '/services#counseling',url:origin + localePath(locale,'/services'),
+        name:locale === 'en' ? 'Individual and couples counseling in Mashhad' : 'مشاوره فردی و زوج‌درمانی در مشهد',
+        provider:{'@id':person['@id']},areaServed:practice.areaServed,
+        availableChannel:{'@type':'ServiceChannel',serviceUrl:origin + localePath(locale,'/booking')}
+      });
+    }
+    const parent = '/' + path.split('/')[1];
+    if (path !== parent && ['/articles','/events','/videos'].includes(parent)) {
+      const section = {'/articles':t('مقالات روان‌شناسی'),'/events':t('برد رویدادها'),'/videos':t('ویدیوهای روان‌شناسی')}[parent];
+      structured.push({'@type':'BreadcrumbList',itemListElement:[
+        {'@type':'ListItem',position:1,name:profileName,item:origin + localePath(locale,'/')},
+        {'@type':'ListItem',position:2,name:section,item:origin + localePath(locale,parent)},
+        {'@type':'ListItem',position:3,name:title.split(' | ')[0],item:origin + urlPath}
+      ]});
+    }
     if (article) {
       const record = {'@type':'Article', headline:article.title, description:article.summary,
         inLanguage:languageCode(locale), mainEntityOfPage:origin + urlPath, articleSection:article.category,
-        author:{'@id':person['@id']}, publisher:{'@id':person['@id']}};
+        publisher:{'@id':person['@id']}};
       if (portrait) record.image = portrait;
       if (article.updated_at) record.dateModified = new Date(article.updated_at).toISOString();
       structured.push(record);
@@ -346,7 +388,12 @@ async function renderPage(request, env, url, ctx) {
     const heading = path === '/booking' ? t('گرفتن نوبت مشاوره') : 'پنل مدیریت';
     title = heading + ' | ' + name;
     description = path === '/booking' ? t('تقویم شمسی نوبت‌های مشاوره روان‌شناسی حضوری، آنلاین و تلفنی با شراره ولی زاده.') : 'پنل مدیریت سایت شراره ولی زاده.';
-    main = '<section class="wrap page"><h1>' + heading + '</h1><p>' + description + '</p></section>';
+    const fallback = path === '/booking' ? '<ul>' + Object.values(services).map(service =>
+      '<li>' + htmlEscape(t(service.label)) + ' · ' + receiptNumbers[locale].format(service.minutes) + ' ' +
+      (locale === 'en' ? 'minutes' : 'دقیقه') + ' · ' + receiptNumbers[locale].format(service.amount / 10) + ' ' + t('تومان') + '</li>'
+    ).join('') + '</ul><p>' + (locale === 'en' ? 'Enable JavaScript to choose a time or ' : 'برای انتخاب ساعت، جاوااسکریپت را فعال کنید یا ') +
+      '<a class="quiet" href="tel:+989151163782">' + (locale === 'en' ? 'call the practice.' : 'با مطب تماس بگیرید.') + '</a></p>' : '';
+    main = '<section class="wrap page"><h1>' + heading + '</h1><p>' + description + '</p>' + fallback + '</section>';
   } else if (path === '/events') {
     title = t('برد رویدادها و کارگاه‌های روان‌شناسی') + ' | ' + name;
     description = t('رویدادها، کارگاه‌ها و نشست‌های حضوری و آنلاین شراره ولی زاده.');
@@ -422,7 +469,11 @@ async function renderPage(request, env, url, ctx) {
         '</h1><article class="post"><a class="quiet" href="' + route('/articles') + '">' + t('همه مطالب') + '</a><p class="eyebrow">' +
         '<a href="' + route('/articles?category=' + encodeURIComponent(article.category)) + '"' + tagged(article) + '>' + htmlEscape(article.category) +
         '</a></p><p class="lead"' + tagged(article) + '>' + htmlEscape(article.summary) + '</p><p class="body"' + tagged(article) + '>' +
-        htmlEscape(article.body) + '</p>' + articleSources(row.sources_json,locale) + '</article></section>';
+        htmlEscape(article.body) + '</p>' + articleSources(row.sources_json,locale) +
+        '<p class="notice">' + (locale === 'en' ? 'This article is educational and cannot replace a personal assessment.' :
+        'این مطلب برای آگاهی عمومی است و جای ارزیابی فردی توسط متخصص را نمی‌گیرد.') +
+        '</p><div class="actions"><a class="btn" href="' + route('/booking') + '">' + t('گرفتن نوبت مشاوره') +
+        '</a><a class="quiet" href="' + route('/services') + '">' + (locale === 'en' ? 'Counseling services' : 'خدمات مشاوره در مشهد و آنلاین') + '</a></div></article></section>';
     }
   }
   if (status === 404) {
@@ -438,6 +489,7 @@ async function renderPage(request, env, url, ctx) {
       contactEmail:env.PUBLIC_CONTACT_EMAIL ?? 'sharareh.valizadeh3782@gmail.com',contactTelegram:env.PUBLIC_CONTACT_TELEGRAM})
       .replace('<!-- specialties-menu -->', () => specialtiesMenu(locale, serviceLinks));
     if (homeContent) {
+      html = html.replace('<!-- practice-visit -->', () => visitSection(locale));
       const feature = homeContent.video && env.VIDEOS ? '<section class="wrap section home-video" aria-label="' +
         htmlEscape(localizedVideo(homeContent.video,locale).title) + '">' +
         '<video class="video-player" controls playsinline preload="none" width="1024" height="576" ' +
@@ -451,7 +503,7 @@ async function renderPage(request, env, url, ctx) {
     status,
     headers:{...responseHeaders,'Content-Type':'text/html; charset=utf-8','Content-Language':locale,
       'Content-Security-Policy':"default-src 'self'; frame-src https://www.aparat.com https://www.youtube-nocookie.com; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'self'",
-      'Cache-Control':path === therapyRoom ? 'no-store' : 'no-cache', 'X-Robots-Tag':indexable ? 'index, follow' : 'noindex, nofollow'}
+      'Cache-Control':path === therapyRoom || path === '/manage' ? 'no-store' : 'no-cache', 'X-Robots-Tag':indexable ? 'index, follow' : 'noindex, nofollow'}
   });
 }
 
@@ -701,7 +753,15 @@ export default {
     if (request.method !== 'GET' && request.method !== 'HEAD') return failure('روش درخواست پشتیبانی نمی‌شود.', 405);
     try {
       if (url.pathname.startsWith('/media/videos/')) return await serveVideo(request,env,url.pathname.split('/').at(-1));
-      if (['/robots.txt', '/sitemap.xml'].includes(url.pathname)) return await crawlerFile(env, url.pathname);
+      if (['/robots.txt', '/sitemap.xml'].includes(url.pathname)) {
+        const response = await crawlerFile(env,url.pathname);
+        response.headers.set('Cache-Control','no-cache');
+        return request.method === 'HEAD' ? new Response(null,response) : response;
+      }
+      if (url.pathname.length > 1 && url.pathname.endsWith('/') && !url.pathname.startsWith('//')) {
+        url.pathname = url.pathname.replace(/\/+$/, '');
+        return Response.redirect(url,308);
+      }
       if (url.pathname !== '/' && Object.hasOwn(assets, url.pathname)) {
         const asset = assets[url.pathname];
         return new Response(request.method === 'HEAD' ? null : decodeAsset(asset), {

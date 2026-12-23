@@ -11,7 +11,7 @@ const shellEnglish = {
   'شراره ولی زاده، روان‌شناس در مشهد، بلوار خیام. مشاوره فردی و زوج، نوبت حضوری، آنلاین و تلفنی، مطالب و رویدادهای روان‌شناسی.':
     'Sharareh Vali Zadeh, psychologist in Mashhad. Individual and couples counseling, in-person, online and phone consultations, articles and events.',
   'شراره ولی زاده | روان‌شناس در مشهد و مشاوره آنلاین':'Sharareh Vali Zadeh | Psychologist in Mashhad and Online Counseling',
-  'شراره ولی زاده، روان‌شناس در مشهد':'Sharareh Vali Zadeh, psychologist in Mashhad',
+  'شراره ولیزاده، روانشناس در مشهد':'Sharareh Vali Zadeh, psychologist in Mashhad',
   'شراره ولی زاده، صفحه اصلی':'Sharareh Vali Zadeh, home',
   'شراره ولی زاده':'Sharareh Vali Zadeh',
   'روان‌شناسی و مشاوره حضوری، آنلاین و تلفنی':'In-person, online and phone counseling',
@@ -19,8 +19,8 @@ const shellEnglish = {
   'پرش به محتوا':'Skip to content','ناوبری اصلی':'Main navigation','منوی اصلی':'Main menu','درباره من':'About','خدمات':'Services','مقالات':'Articles',
   'ویدیوها':'Videos','رویدادها':'Events','گرفتن نوبت':'Book a session',
   'فضایی برای<br><em>شنیدن و فهمیدن</em>':'A space to be<br><em>heard and understood</em>',
-  'من شراره ولی زاده‌ام. در جلسات مشاوره، برای شناخت احساسات، الگوهای تکرارشونده و دشواری‌های رابطه‌ها وقت می‌گذاریم.':
-    'I’m Sharareh Vali Zadeh. In counseling, we make time to explore emotions, recurring patterns and challenges in relationships.',
+  'اگر یک نگرانی یا تعارض در رابطه مدام تکرار می‌شود، می‌توانیم در جلسات فردی یا زوج‌درمانی با هم ریشه‌هایش را بررسی کنیم.':
+    'If a worry or a conflict in your relationship keeps returning, we can explore its roots together in individual or couples counseling.',
   'مشاهده وقت‌های آزاد':'See available times','آشنایی با من':'About me',
   'پروانه اشتغال تخصصی':'Professional practice license',
   'سازمان نظام روان‌شناسی و مشاوره ایران':'Psychology and Counseling Organization of Iran',
