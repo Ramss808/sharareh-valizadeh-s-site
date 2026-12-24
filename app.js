@@ -457,6 +457,7 @@ async function managePage() {
       <h3>ساعت‌های بسته</h3>
       <ul class="list" id="closed-slots"></ul>
     </section>
+    <section class="panel" id="survey-admin"></section>
     <section class="panel" id="admin-therapy-room"><h2>اتاق درمان</h2>
       <p>برای شروع جلسه بدون نوبت، گوگل میت را با حساب خود باز کنید و لینک جلسه را برای مراجع بفرستید.</p>
       <div class="choices"><a class="btn small" href="https://meet.google.com/new" target="_blank" rel="noopener noreferrer">شروع جلسه فوری در گوگل میت</a></div>
@@ -616,6 +617,7 @@ async function managePage() {
   }
 
   function render() {
+    showSurveyAdmin(layout.querySelector('#survey-admin'),state.survey,mutate);
     const readiness = layout.querySelector('#booking-readiness');
     readiness.textContent = ['رزرو مستقیم فعال است.', ...state.warnings].join(' ');
     closedSlots.replaceChildren();
@@ -777,7 +779,85 @@ function wireTherapyRoom() {
   check();
 }
 
-if (route === '/booking') bookingPage();
+async function surveyPage() {
+  const token=location.hash.slice(1);
+  history.replaceState(null,'',location.pathname);
+  const page=createPage('نظرسنجی خصوصی');
+  page.classList.add('survey');
+  const message=element('p','در حال بررسی دعوت‌نامه…','notice');
+  message.setAttribute('role','status');
+  page.append(message);
+  try {
+    if(!/^[a-f0-9]{32}$/.test(token)) throw new Error('برای شرکت در نظرسنجی، لینک شخصی داخل پیامک را باز کنید.');
+    await api('/survey/check',{token});
+  } catch(error) { notice(message,error.message,true); return; }
+  const form=element('form','','panel');
+  form.innerHTML=`
+    <p>از اعتمادتان ممنونیم. شرکت در این نظرسنجی اختیاری است. لطفاً نام، شماره تماس یا جزئیات شخصی جلسه را ننویسید.</p>
+    <fieldset><legend>از تجربه این جلسه چقدر رضایت داشتید؟</legend>
+      <div class="rating">${[1,2,3,4,5].map(n=>'<label><input type="radio" name="rating" required value="'+n+'"><span>'+faNumber.format(n)+'</span></label>').join('')}</div>
+      <div class="scale"><span>خیلی کم</span><span>خیلی زیاد</span></div>
+    </fieldset>
+    <label class="field">چه چیزی مفید بود یا می‌توانست بهتر باشد؟
+      <textarea name="comment" rows="5" required maxlength="1200"></textarea></label>
+    <p class="note">نظر شما برای مدیر ارسال و به نوبت شما متصل می‌شود. در حالت عادی فقط مدیر آن را می‌بیند.</p>
+    <label class="field"><input type="checkbox" name="consent"> اجازه می‌دهم متن و امتیازم بعد از بررسی، بدون نمایش نام و شماره، در سایت عمومی منتشر شود.</label>
+    <button class="btn">ثبت نظر</button>`;
+  message.hidden=true;
+  page.insertBefore(form,message);
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const data=new FormData(form);
+    const button=form.querySelector('button');
+    button.disabled=true;
+    try {
+      await api('/survey',{token,rating:Number(data.get('rating')),comment:data.get('comment'),consent:data.has('consent')});
+      form.remove();
+      notice(message,'سپاس از وقتی که گذاشتید. نظر شما ثبت شد.');
+    } catch(error) { notice(message,error.message,true); button.disabled=false; }
+  };
+}
+
+function showSurveyAdmin(panel,data,mutate) {
+  const heading=element('h2','حضور و نظرسنجی');
+  panel.replaceChildren(heading,element('p','جلسه‌های پایان‌یافته تا ۲۴ ساعت پس از شروع در این بخش می‌مانند. فقط برای مراجع حاضر و موافق دریافت پیامک، حضور را تأیید کنید. دعوت دو ساعت پس از شروع یا بعد از تأیید دیرهنگام ارسال می‌شود.'));
+  if(!data.ready) panel.append(element('p','برای ارسال، الگوی MELI_SURVEY_BODY_ID و کلید ملی‌پیامک را بررسی کنید.','notice'));
+  const refresh=element('button','به‌روزرسانی فهرست','btn small secondary');
+  refresh.onclick=()=>mutate(refresh,async()=>{},'فهرست به‌روز شد.');
+  panel.append(refresh);
+  const labels={queued:'در صف',skipped:'بدون دعوت',sending:'در حال ارسال',submitted:'تحویل به سرویس',answered:'نظر ثبت شد',failed:'خطای ارسال',uncertain:'نیازمند بررسی در ملی‌پیامک'};
+  function action(row,title,path,payload,question) {
+    const button=element('button',title,'btn small secondary');
+    button.onclick=()=>{
+      if(question && !confirm(question)) return;
+      mutate(button,()=>api(path,payload),'وضعیت به‌روز شد.');
+    };
+    row.append(button);
+  }
+  if(!data.sessions.length) panel.append(element('p','جلسه‌ای برای بررسی حضور وجود ندارد.'));
+  for(const s of data.sessions) {
+    const row=element('div','','review-row');
+    row.append(element('strong',s.name+' · '+dateTime(s.slot_start)),element('p',labels[s.state]||'در انتظار تأیید حضور'));
+    if(!s.state || ['skipped','failed','queued'].includes(s.state)){
+      if(s.state!=='queued' && data.ready) action(row,'تأیید حضور و دعوت','/admin/attendance',{reference:s.reference,state:'queued'},'جلسه برگزار شده و شماره مراجع برای ارسال دعوت صحیح است؟');
+      if(s.state!=='skipped') action(row,'عدم ارسال','/admin/attendance',{reference:s.reference,state:'skipped'});
+    }
+    panel.append(row);
+  }
+  panel.append(element('h3','نظرهای دریافتی'),element('p','پیش از انتشار مطمئن شوید متن فاقد مشخصات فردی و اطلاعات حساس است.'));
+  if(!data.reviews.length) panel.append(element('p','هنوز نظری ثبت نشده است.'));
+  for(const r of data.reviews){
+    const row=element('div','','review-row');
+    const status=!r.consent?'خصوصی':r.visibility==='public'?'منتشر شده':r.visibility==='hidden'?'پنهان':'در انتظار بررسی';
+    row.append(element('strong',faNumber.format(r.rating)+' از ۵ · '+status),element('p',r.comment));
+    if(r.consent && r.visibility!=='public') action(row,'انتشار بدون نام','/admin/reviews',{id:r.id,visibility:'public'},'متن فاقد اطلاعات شناسایی و مناسب انتشار عمومی است؟');
+    if(r.consent && r.visibility!=='hidden') action(row,'عدم نمایش','/admin/reviews',{id:r.id,visibility:'hidden'});
+    panel.append(row);
+  }
+}
+
+if(route==='/survey') surveyPage();
+else if (route === '/booking') bookingPage();
 else if (route === '/manage') managePage();
 else if (route === '/therapy-room') wireTherapyRoom();
 else if (/^\/events\//.test(route)) wireRegistration();

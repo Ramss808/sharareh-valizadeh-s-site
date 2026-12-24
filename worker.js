@@ -368,11 +368,17 @@ async function renderPage(request, env, url, ctx) {
       publishedArticles(env.DB), publishedEvents(env.DB),
       env.DB.prepare("SELECT * FROM videos WHERE id = 'homepage-introduction' AND published = 1 AND provider = 'upload'").first()
     ]) : [samples, [], null];
-    homeContent = {posts,events,video};
+    const reviews=env.DB ? (await env.DB.prepare("SELECT rating,comment FROM session_reviews WHERE consent=1 AND visibility='public' AND state='answered' ORDER BY answered_at DESC LIMIT 6").all()).results : [];
+    homeContent = {posts,events,video,reviews};
   } else if (path === '/services') {
     title = (locale === 'en' ? 'Specialist counseling services in Mashhad and online' : 'خدمات تخصصی روان‌شناسی در مشهد و آنلاین') + ' | ' + name;
     description = specialtyDescription(locale);
     main = specialtiesPage(locale, serviceLinks);
+  } else if (path === '/survey') {
+    status=200;
+    title='نظرسنجی خصوصی';
+    description='فقط با دعوت‌نامه شخصی';
+    main='<section class="wrap page"><h1>نظرسنجی خصوصی</h1></section>';
   } else if (path === therapyRoom) {
     const english = locale === 'en';
     const heading = english ? 'Therapy room' : 'اتاق درمان';
@@ -482,13 +488,17 @@ async function renderPage(request, env, url, ctx) {
     main = '<section class="wrap page" data-rendered="true"><h1>' + t('صفحه پیدا نشد') + '</h1><a class="quiet" href="' +
       route('/') + '">' + t('صفحه اصلی') + '</a></section>';
   }
-  const indexable = allowIndex && !requestedService && status === 200 && path !== therapyRoom && path !== '/manage' && (locale === 'fa' || alternate);
+  const indexable = allowIndex && path !== '/survey' && !requestedService && status === 200 && path !== therapyRoom && path !== '/manage' && (locale === 'fa' || alternate);
   let html = null;
   if (request.method !== 'HEAD') {
     html = pageHtml({title,description,main,origin,path,indexable,article,event,locale,alternate,query:requestedService ? url.search : '',
       contactEmail:env.PUBLIC_CONTACT_EMAIL ?? 'sharareh.valizadeh3782@gmail.com',contactTelegram:env.PUBLIC_CONTACT_TELEGRAM})
       .replace('<!-- specialties-menu -->', () => specialtiesMenu(locale, serviceLinks));
     if (homeContent) {
+      if(homeContent.reviews.length) {
+        const cards=homeContent.reviews.map(r=>'<blockquote class="card" dir="auto"><b>'+r.rating+' / 5</b><p>'+htmlEscape(r.comment)+'</p></blockquote>').join('');
+        html=html.replace('<!-- practice-visit -->',()=>'<section class="wrap section feedback"><h2>'+(locale==='en'?'Client feedback':'نظر مراجعان')+'</h2><div class="cards">'+cards+'</div></section><!-- practice-visit -->');
+      }
       html = html.replace('<!-- practice-visit -->', () => visitSection(locale));
       const feature = homeContent.video && env.VIDEOS ? '<section class="wrap section home-video" aria-label="' +
         htmlEscape(localizedVideo(homeContent.video,locale).title) + '">' +
@@ -503,7 +513,7 @@ async function renderPage(request, env, url, ctx) {
     status,
     headers:{...responseHeaders,'Content-Type':'text/html; charset=utf-8','Content-Language':locale,
       'Content-Security-Policy':"default-src 'self'; frame-src https://www.aparat.com https://www.youtube-nocookie.com; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'self'",
-      'Cache-Control':path === therapyRoom || path === '/manage' ? 'no-store' : 'no-cache', 'X-Robots-Tag':indexable ? 'index, follow' : 'noindex, nofollow'}
+      'Cache-Control':path === '/survey' || path === therapyRoom || path === '/manage' ? 'no-store' : 'no-cache', 'X-Robots-Tag':indexable ? 'index, follow' : 'noindex, nofollow'}
   });
 }
 
@@ -591,7 +601,7 @@ async function api(request, env, url, ctx) {
         db.prepare('SELECT starts_at FROM closed_slots WHERE starts_at > ? ORDER BY starts_at').bind(now)
       ]);
       return json({slots:slots.results, articles:articles.results, sms:sms.results, closed:closed.results,
-        services:serviceTopics, warnings:bookingWarnings(env)});
+        survey:await surveyAdmin(env,now), services:serviceTopics, warnings:bookingWarnings(env)});
     }
     return failure('صفحه پیدا نشد.', 404);
   }
@@ -619,10 +629,12 @@ async function api(request, env, url, ctx) {
   }
   if (!request.headers.get('Content-Type')?.startsWith('application/json')) return failure('درخواست معتبر نیست.',403);
   const eventRegistration = path.match(/^\/api\/events\/([a-z0-9-]+)\/register$/);
-  if (!adminRoute && path !== '/api/bookings' && path !== '/api/therapy-room' && !eventRegistration) return failure('صفحه پیدا نشد.',404);
+  if (!adminRoute && path !== '/api/survey' && path !== '/api/survey/check' && path !== '/api/bookings' && path !== '/api/therapy-room' && !eventRegistration) return failure('صفحه پیدا نشد.',404);
   const limit = path === '/api/admin/articles' ? 200_000 : path === '/api/admin/events' ? 100_000 : undefined;
   const body = await readBody(request,limit);
   if (!body) return failure('اطلاعات درخواست معتبر نیست.');
+  if (['/api/admin/attendance','/api/admin/reviews','/api/survey','/api/survey/check'].includes(path))
+    return surveyAction(env,path,body);
   if (sessionAction) return adminSession(request, env, sessionAction, body.password);
   if (path === '/api/therapy-room') {
     if (!guestTokenPattern.test(body.token ?? '')) return json({state:'unavailable'}, 404);
@@ -772,3 +784,78 @@ export default {
     } catch { return failure('در حال حاضر انجام درخواست ممکن نیست. دوباره تلاش کنید.', 503); }
   }
 };
+
+// Attendance is an explicit decision. Time passing alone never creates an invitation.
+const surveyDay = 86400000;
+function surveyConfig(env) {
+  const apiKey = env.MELI_CONSOLE_API_KEY?.trim();
+  const id = env.MELI_SURVEY_BODY_ID?.trim();
+  if (!apiKey || !/^[a-zA-Z0-9_-]+$/.test(apiKey) || !id || !/^[1-9]\d{0,9}$/.test(id) ||
+      [env.MELI_BOOKING_BODY_ID,env.MELI_MANAGER_BODY_ID,env.MELI_STAFF_BODY_ID].some(v=>v?.trim()===id) ||
+      canonicalOrigin(env)!=='https://shararehvalizadeh.com') return null;
+  return {apiKey,bodyId:Number(id)};
+}
+
+export async function sendDueSurveys(env) {
+  const config = surveyConfig(env);
+  if (!config) return;
+  const db = env.DB;
+  const {results} = await db.prepare(`
+    SELECT r.id,b.phone FROM session_reviews r JOIN bookings b ON b.reference=r.booking
+    WHERE b.is_test=0 AND r.state='queued' AND r.due<=? AND r.due>?
+    ORDER BY r.due LIMIT 12`).bind(Date.now(),Date.now()-surveyDay).all();
+  for (const row of results) {
+    const token = toHex(crypto.getRandomValues(new Uint8Array(16)));
+    const claim = await db.prepare(`UPDATE session_reviews SET state='sending',digest=?,expires=?
+      WHERE id=? AND state='queued'`).bind(await tokenDigest(token),Date.now()+7*surveyDay,row.id).run();
+    if (!claim.meta.changes) continue;
+    // Do not automatically retry ambiguous responses: the SMS may already be on the phone.
+    let state = 'uncertain';
+    try { state = (await sendSharedSms(config,row.phone,[token])).state; } catch {}
+    await db.prepare("UPDATE session_reviews SET state=?,digest=CASE WHEN ?='failed' THEN NULL ELSE digest END WHERE id=? AND state='sending'")
+      .bind(state,state,row.id).run();
+  }
+}
+
+async function surveyAdmin(env,now) {
+  const db=env.DB;
+  const sessions=await db.prepare(`SELECT b.reference,b.name,b.slot_start,r.due,
+    CASE WHEN r.state='sending' AND r.expires<? THEN 'uncertain' ELSE r.state END AS state
+    FROM bookings b LEFT JOIN session_reviews r ON b.reference=r.booking
+    WHERE b.is_test=0 AND b.slot_start+60000*b.duration_minutes<=? AND b.slot_start>?
+    ORDER BY b.slot_start DESC`).bind(now+7*surveyDay-60000,now,now-surveyDay).all();
+  const reviews=await db.prepare(`SELECT id,rating,comment,consent,visibility FROM session_reviews
+    WHERE state='answered' ORDER BY answered_at DESC`).all();
+  return {ready:Boolean(surveyConfig(env)),sessions:sessions.results,reviews:reviews.results};
+}
+
+async function surveyAction(env,path,body) {
+  const db=env.DB, now=Date.now();
+  if (path==='/api/admin/attendance') {
+    if (!['queued','skipped'].includes(body.state) || typeof body.reference!=='string') return failure('درخواست نامعتبر است.');
+    const saved=await db.prepare(`INSERT INTO session_reviews(id,booking,state,due)
+      SELECT ?,reference,?,slot_start+7200000 FROM bookings
+      WHERE reference=? AND is_test=0 AND slot_start+duration_minutes*60000<=? AND slot_start>?
+      ON CONFLICT(booking) DO UPDATE SET state=excluded.state WHERE state IN ('queued','skipped','failed')`)
+      .bind(crypto.randomUUID(),body.state,body.reference,now,now-surveyDay).run();
+    return saved.meta.changes ? json({ok:true}) : failure('جلسه هنوز تمام نشده یا مهلت تغییر وضعیت گذشته است.',409);
+  }
+  if(path==='/api/admin/reviews'){
+    if(!['public','hidden'].includes(body.visibility) || typeof body.id!=='string') return failure('درخواست نامعتبر است.');
+    const result=await db.prepare(`UPDATE session_reviews SET visibility=? WHERE id=? AND state='answered'
+      AND (consent=1 OR ?='hidden')`).bind(body.visibility,body.id,body.visibility).run();
+    return result.meta.changes ? json({ok:true}) : failure('اجازه انتشار وجود ندارد.',403);
+  }
+  const invalid=()=>failure('لینک معتبر نیست، قبلاً استفاده شده یا مهلت آن گذشته است.',404);
+  if(typeof body.token!=='string'|| !/^[a-f0-9]{32}$/.test(body.token)) return invalid();
+  const hash=await tokenDigest(body.token);
+  const valid="digest=? AND expires>? AND due<=? AND state IN ('submitted','sending','uncertain')";
+  if(path==='/api/survey/check') return await db.prepare('SELECT id FROM session_reviews WHERE '+valid)
+    .bind(hash,now,now).first() ? json({ok:true}) : invalid();
+  const comment=typeof body.comment==='string'?body.comment.trim():'';
+  if(!Number.isInteger(body.rating)||body.rating<1||body.rating>5||!comment||comment.length>1200)
+    return failure('امتیاز و متن نظر را بررسی کنید.');
+  const saved=await db.prepare(`UPDATE session_reviews SET state='answered',digest=NULL,answered_at=?,rating=?,comment=?,consent=?
+    WHERE ${valid}`).bind(now,body.rating,comment,body.consent===true?1:0,hash,now,now).run();
+  return saved.meta.changes ? json({ok:true}) : invalid();
+}

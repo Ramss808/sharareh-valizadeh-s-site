@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { isAbsolute } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import site from '../dist/server/index.js';
+import site, {sendDueSurveys} from '../dist/server/index.js';
 import { openDatabase, videoStorage } from './storage.mjs';
 
 const { DATA_DIR, SITE_ORIGIN, ADMIN_INITIAL_PASSWORD } = process.env;
@@ -77,3 +77,11 @@ createServer(async (incoming, outgoing) => {
     else outgoing.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' }).end('درخواست انجام نشد.');
   }
 }).listen(port, '0.0.0.0');
+
+// Persistent queue survives deploys and runs even with the admin dashboard closed.
+async function surveyTick() {
+  try { await sendDueSurveys(env); }
+  catch { console.error('Survey queue unavailable'); }
+  finally { setTimeout(surveyTick, 30000).unref(); }
+}
+void surveyTick();
