@@ -453,6 +453,23 @@ async function managePage() {
           <button class="btn small secondary" type="submit" value="close">بستن این ساعت</button>
         </div>
       </form>
+      <details class="manual-reservation">
+        <summary>ثبت نوبت تلفنی یا خارج از سایت</summary>
+        <form id="manual-form" autocomplete="off">
+          <p id="manual-date" class="notice">روز و ساعت را از تقویم بالا انتخاب کنید.</p>
+          <label class="field">نام و نام خانوادگی<input name="name" required minlength="2" maxlength="100"></label>
+          <label class="field">شماره همراه<input name="phone" type="tel" dir="ltr" required maxlength="26"></label>
+          <label class="field">نوع جلسه<select name="modality">
+            ${Object.entries(modalityLabels).map(([key,title])=>'<option value="'+key+'">'+title+'</option>').join('')}
+          </select></label>
+          <label class="field">توضیحات هماهنگی (اختیاری، فقط مدیر)
+            <textarea name="coordination" maxlength="300" rows="2" placeholder="از درج اطلاعات درمانی خودداری کنید"></textarea>
+          </label>
+          <p>با ثبت نوبت، ساعت بسته و پیامک‌های معمول رزرو ارسال می‌شوند.</p>
+          <button class="btn">ثبت نوبت مراجع</button>
+          <p role="status" hidden></p>
+        </form>
+      </details>
       <ul class="list" id="slot-list"></ul>
       <h3>ساعت‌های بسته</h3>
       <ul class="list" id="closed-slots"></ul>
@@ -524,8 +541,27 @@ async function managePage() {
     return adminDate + Number(time.value) * 3_600_000;
   }
 
+  const manualForm=layout.querySelector('#manual-form');
+  manualForm.elements.modality.value='in-person';
+  manualForm.onsubmit=async event=>{
+    event.preventDefault();
+    const starts_at=selectedStart();
+    const feedback=manualForm.querySelector('[role=status]');
+    if(!Number.isFinite(starts_at) || starts_at<=Date.now()) return notice(feedback,'روز و ساعت آینده را از تقویم بالا انتخاب کنید.',true);
+    const data=Object.fromEntries(new FormData(manualForm));
+    if(!confirm('ثبت نوبت '+data.name+' برای '+dateTime(starts_at)+' و ارسال پیامک به '+data.phone+'؟')) return;
+    await mutate(event.submitter,async()=>{
+      try {
+        await api('/admin/bookings',{...data,starts_at});
+      } catch(error) { notice(feedback,error.message,true); throw error; }
+      manualForm.reset();
+      manualForm.elements.modality.value='in-person';
+      notice(feedback,'نوبت ثبت شد. '+dateTime(starts_at));
+    },'نوبت مراجع ثبت شد.');
+  };
   function datePreview() {
     const start = selectedStart();
+    layout.querySelector('#manual-date').textContent=Number.isFinite(start)? dateTime(start):'روز و ساعت را از تقویم بالا انتخاب کنید.';
     layout.querySelector('#persian-date').textContent = Number.isFinite(start) ?
       dateTime(start) + ' · حداکثر ' + durationLabel(Number(length.value)) : 'روز و ساعت شروع را انتخاب کنید.';
   }
@@ -654,9 +690,10 @@ async function managePage() {
       const info = element('div');
       info.append(element('strong', dateTime(slot.starts_at)));
       if (slot.reference) {
-        const label = slot.is_test ? 'رزرو آزمایشی' : 'زمان رزرو شده';
+        const label = slot.is_test ? 'رزرو آزمایشی' : slot.manual ? 'ثبت مدیر' : 'رزرو سایت';
         info.append(element('p', slot.name + ' · ' + modalityLabels[slot.modality] + ' · ' + durationLabel(slot.duration_minutes) + ' · ' + label));
         info.append(element('bdi', slot.phone), element('p', slot.reference, 'note'));
+        if(slot.coordination) info.append(element('p',slot.coordination,'note'));
         if (!slot.is_test) {
           const statuses = {queued:'در صف',sending:'در حال ارسال',submitted:'تحویل به سرویس',failed:'خطای ارسال',uncertain:'نیازمند بررسی'};
           const entries = state.sms.filter(item => item.booking_ref === slot.reference);
@@ -819,9 +856,11 @@ async function surveyPage() {
 }
 
 function showSurveyAdmin(panel,data,mutate) {
-  const heading=element('h2','حضور و نظرسنجی');
+  const heading=element('h2','حضور، نظرسنجی و پیگیری');
   panel.replaceChildren(heading,element('p','جلسه‌های پایان‌یافته تا ۲۴ ساعت پس از شروع در این بخش می‌مانند. فقط برای مراجع حاضر و موافق دریافت پیامک، حضور را تأیید کنید. دعوت دو ساعت پس از شروع یا بعد از تأیید دیرهنگام ارسال می‌شود.'));
   if(!data.ready) panel.append(element('p','برای ارسال، الگوی MELI_SURVEY_BODY_ID و کلید ملی‌پیامک را بررسی کنید.','notice'));
+  if(!data.weeklyReady) panel.append(element('p','برای یادآوری یک هفته بعد، الگوی MELI_FOLLOWUP_BODY_ID را تنظیم کنید.','notice'));
+  panel.append(element('p','برای یادآوری هفته بعد، جداگانه حضور و رضایت مراجع را تأیید کنید. اگر نوبت جدیدتری دارد، پیام ارسال نمی‌شود.'));
   const refresh=element('button','به‌روزرسانی فهرست','btn small secondary');
   refresh.onclick=()=>mutate(refresh,async()=>{},'فهرست به‌روز شد.');
   panel.append(refresh);
@@ -840,8 +879,21 @@ function showSurveyAdmin(panel,data,mutate) {
     row.append(element('strong',s.name+' · '+dateTime(s.slot_start)),element('p',labels[s.state]||'در انتظار تأیید حضور'));
     if(!s.state || ['skipped','failed','queued'].includes(s.state)){
       if(s.state!=='queued' && data.ready) action(row,'تأیید حضور و دعوت','/admin/attendance',{reference:s.reference,state:'queued'},'جلسه برگزار شده و شماره مراجع برای ارسال دعوت صحیح است؟');
-      if(s.state!=='skipped') action(row,'عدم ارسال','/admin/attendance',{reference:s.reference,state:'skipped'});
+      if(s.state!=='skipped') action(row,'عدم ارسال نظرسنجی','/admin/attendance',{reference:s.reference,state:'skipped'});
     }
+    if(data.weeklyReady && (!s.weekly || s.weekly==='cancelled')) {
+      action(row,'تأیید حضور و یادآوری هفته بعد','/admin/weekly',{reference:s.reference,attendedWithConsent:true},
+        'جلسه برگزار شده و مراجع با دریافت پیامک یادآوری در '+dateTime(s.slot_start+7*86400000)+' موافق است؟');
+    }
+    panel.append(row);
+  }
+  panel.append(element('h3','پیگیری یک هفته بعد'));
+  if(!data.weekly.length) panel.append(element('p','یادآوری فعالی ندارید.'));
+  for(const w of data.weekly){
+    const row=element('div','','review-row');
+    const status={...labels,cancelled:'لغو شده',superseded:'دارای نوبت جدیدتر'}[w.state];
+    row.append(element('strong',w.name+' · '+dateTime(w.due)),element('p',status));
+    if(w.state==='queued') action(row,'لغو یادآوری','/admin/weekly',{reference:w.booking,cancel:true},'یادآوری هفته بعد لغو شود؟');
     panel.append(row);
   }
   panel.append(element('h3','نظرهای دریافتی'),element('p','پیش از انتشار مطمئن شوید متن فاقد مشخصات فردی و اطلاعات حساس است.'));

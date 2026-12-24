@@ -98,7 +98,7 @@ export function bookingWarnings(env) {
   return issues;
 }
 
-export async function reserveAppointment(env, body, ctx) {
+export async function reserveAppointment(env, body, ctx, manual=false) {
   const {starts_at, modality} = body;
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   const phone = iranMobile(body.phone);
@@ -109,6 +109,8 @@ export async function reserveAppointment(env, body, ctx) {
     return {status:400,error:'زمان، نوع جلسه، نام و شماره همراه ایرانی را بررسی کنید.'};
   }
 
+  const coordination=manual && typeof body.coordination==='string' ? body.coordination.trim() : '';
+  if(coordination.length>300) return {status:400,error:'یادداشت بیش از ۳۰۰ نویسه است.'};
   const {minutes} = service;
   const id = crypto.randomUUID();
   const db = env.DB;
@@ -131,15 +133,15 @@ export async function reserveAppointment(env, body, ctx) {
   const [, booking, counts] = await db.batch([
     ensureSlot,
     db.prepare(`
-      INSERT INTO bookings (slot_start,reference,modality,name,phone,duration_minutes,reserved_at)
-      SELECT s.starts_at,?1,?2,?3,?4,?5,?7 FROM slots AS s
+      INSERT INTO bookings (slot_start,reference,modality,name,phone,duration_minutes,reserved_at,manual,coordination)
+      SELECT s.starts_at,?1,?2,?3,?4,?5,?7,?9,?10 FROM slots AS s
       WHERE s.starts_at = ?6 AND s.starts_at > ?7 AND ${availableSlot('?5')}
-        AND (SELECT count(*) FROM bookings WHERE phone = ?4 AND reserved_at > ?8) < 3
-    `).bind(id, modality, name, phone, minutes, starts_at, now, now - 10 * minute),
+        AND (?9=1 OR (SELECT count(*) FROM bookings WHERE phone = ?4 AND reserved_at > ?8) < 3)
+    `).bind(id, modality, name, phone, minutes, starts_at, now, now - 10 * minute, manual?1:0, coordination),
     recent,
     ...notifications
   ]);
-  if (!booking.meta.changes && counts.results[0].total >= 3) {
+  if (!manual && !booking.meta.changes && counts.results[0].total >= 3) {
     return {status:429,error:'تعداد درخواست‌ها زیاد است. ده دقیقه دیگر دوباره تلاش کنید.'};
   }
   if (!booking.meta.changes) return unavailable;

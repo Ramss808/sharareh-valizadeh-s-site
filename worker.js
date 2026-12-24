@@ -590,7 +590,7 @@ async function api(request, env, url, ctx) {
       const now = Date.now();
       const [slots, articles, sms, closed] = await db.batch([
         db.prepare(`
-          SELECT s.starts_at,s.length_minutes,b.duration_minutes,b.modality,b.name,b.phone,b.reference,b.is_test,r.meet_code,r.guest_token
+          SELECT s.starts_at,s.length_minutes,b.duration_minutes,b.modality,b.name,b.phone,b.reference,b.is_test,b.manual,b.coordination,r.meet_code,r.guest_token
           FROM slots AS s LEFT JOIN bookings AS b ON s.starts_at = b.slot_start
           LEFT JOIN therapy_rooms AS r ON b.reference = r.booking_ref
           WHERE s.starts_at + COALESCE(b.duration_minutes, 0) * 60000 > ? ORDER BY s.starts_at DESC
@@ -679,8 +679,9 @@ async function api(request, env, url, ctx) {
   }
   const start = body.starts_at;
   const now = Date.now();
-  if (path === '/api/bookings') {
-    const {status, error, reference} = await reserveAppointment(env, body, ctx);
+  if(path==='/api/admin/weekly') return weeklyAction(env,body);
+  if (path === '/api/bookings' || path === '/api/admin/bookings') {
+    const {status, error, reference} = await reserveAppointment(env, body, ctx, path==='/api/admin/bookings');
     return error ? failure(error, status) : json({reference}, status);
   }
   if (path === '/api/admin/sms/retry') {
@@ -819,14 +820,16 @@ export async function sendDueSurveys(env) {
 
 async function surveyAdmin(env,now) {
   const db=env.DB;
-  const sessions=await db.prepare(`SELECT b.reference,b.name,b.slot_start,r.due,
+  const sessions=await db.prepare(`SELECT b.reference,b.name,b.slot_start,b.manual,r.due,w.state AS weekly,
     CASE WHEN r.state='sending' AND r.expires<? THEN 'uncertain' ELSE r.state END AS state
-    FROM bookings b LEFT JOIN session_reviews r ON b.reference=r.booking
+    FROM bookings b LEFT JOIN session_reviews r ON b.reference=r.booking LEFT JOIN weekly_followups w ON w.booking=b.reference
     WHERE b.is_test=0 AND b.slot_start+60000*b.duration_minutes<=? AND b.slot_start>?
     ORDER BY b.slot_start DESC`).bind(now+7*surveyDay-60000,now,now-surveyDay).all();
   const reviews=await db.prepare(`SELECT id,rating,comment,consent,visibility FROM session_reviews
     WHERE state='answered' ORDER BY answered_at DESC`).all();
-  return {ready:Boolean(surveyConfig(env)),sessions:sessions.results,reviews:reviews.results};
+  const weekly=await db.prepare(`SELECT b.name,w.booking,w.due,w.state FROM weekly_followups w JOIN bookings b ON b.reference=w.booking
+    WHERE w.state='queued' OR w.updated>? ORDER BY w.due`).bind(now-surveyDay).all();
+  return {weekly:weekly.results,weeklyReady:Boolean(weeklyConfig(env)),ready:Boolean(surveyConfig(env)),sessions:sessions.results,reviews:reviews.results};
 }
 
 async function surveyAction(env,path,body) {
@@ -858,4 +861,52 @@ async function surveyAction(env,path,body) {
   const saved=await db.prepare(`UPDATE session_reviews SET state='answered',digest=NULL,answered_at=?,rating=?,comment=?,consent=?
     WHERE ${valid}`).bind(now,body.rating,comment,body.consent===true?1:0,hash,now,now).run();
   return saved.meta.changes ? json({ok:true}) : invalid();
+}
+
+function weeklyConfig(env) {
+  const id=env.MELI_FOLLOWUP_BODY_ID?.trim();
+  const apiKey=env.MELI_CONSOLE_API_KEY?.trim();
+  if (!id || !/^[1-9]\d{0,9}$/.test(id) || !apiKey || !/^[a-zA-Z0-9_-]+$/.test(apiKey) ||
+      canonicalOrigin(env)!=='https://shararehvalizadeh.com' ||
+      [env.MELI_BOOKING_BODY_ID,env.MELI_MANAGER_BODY_ID,env.MELI_STAFF_BODY_ID,env.MELI_SURVEY_BODY_ID].some(v=>v?.trim()===id)) return null;
+  return {apiKey,bodyId:Number(id)};
+}
+
+async function weeklyAction(env,body) {
+  const now=Date.now();
+  if(typeof body.reference!=='string') return failure('نوبت نامعتبر است.');
+  if(body.cancel===true){
+    const changed=await env.DB.prepare("UPDATE weekly_followups SET state='cancelled',updated=? WHERE booking=? AND state='queued'")
+      .bind(now,body.reference).run();
+    return changed.meta.changes ? json({ok:true}) : failure('یادآوری در صف نیست.',409);
+  }
+  if(body.attendedWithConsent!==true || !weeklyConfig(env)) return failure('حضور، رضایت و تنظیم الگو الزامی است.');
+  const result=await env.DB.prepare(`INSERT INTO weekly_followups(booking,due,state,updated)
+    SELECT reference,slot_start+?,'queued',? FROM bookings
+    WHERE reference=? AND is_test=0 AND slot_start+duration_minutes*60000<=? AND slot_start>?
+    ON CONFLICT(booking) DO UPDATE SET state='queued',updated=excluded.updated WHERE state='cancelled'`)
+    .bind(7*surveyDay,now,body.reference,now,now-surveyDay).run();
+  return result.meta.changes ? json({ok:true}) : failure('جلسه در بازه مجاز نیست یا یادآوری قبلاً ثبت شده است.',409);
+}
+
+export async function sendWeekly(env) {
+  const db=env.DB, now=Date.now();
+  const config=weeklyConfig(env);
+  // Never send stale reminders after an outage or repeat an ambiguous provider request.
+  await db.prepare("UPDATE weekly_followups SET state='uncertain' WHERE state='sending' AND updated<?").bind(now-60000).run();
+  await db.prepare("UPDATE weekly_followups SET state='cancelled' WHERE state='queued' AND due<?").bind(now-3600000).run();
+  if(!config) return;
+  const {results}=await db.prepare(`SELECT w.booking,b.phone,b.slot_start FROM weekly_followups w
+    JOIN bookings b ON b.reference=w.booking WHERE w.state='queued' AND w.due<=? AND b.is_test=0 ORDER BY w.due LIMIT 20`).bind(now).all();
+  for(const row of results){
+    const claimed=await db.prepare(`UPDATE weekly_followups SET updated=?,state=CASE WHEN EXISTS(
+      SELECT 1 FROM bookings WHERE phone=? AND slot_start>? AND is_test=0
+    ) THEN 'superseded' ELSE 'sending' END WHERE booking=? AND state='queued' RETURNING state`)
+      .bind(Date.now(),row.phone,row.slot_start,row.booking).first();
+    if(claimed?.state!=='sending') continue;
+    let state='uncertain';
+    try { state=(await sendSharedSms(config,row.phone,[appointmentDate.format(row.slot_start)])).state; } catch {}
+    await db.prepare("UPDATE weekly_followups SET state=?,updated=? WHERE booking=? AND state='sending'")
+      .bind(state,Date.now(),row.booking).run();
+  }
 }

@@ -303,3 +303,7 @@ html{scroll-padding-block:20px 96px}
 .review-row,.feedback blockquote{overflow-wrap:anywhere}
 .review-row button{margin:4px}
 .feedback blockquote{margin:0;white-space:pre-wrap}
+.manual-reservation{margin-block:20px;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--paper);overflow-wrap:anywhere}
+.manual-reservation summary{cursor:pointer;font-weight:750}
+.manual-reservation .btn{margin-top:12px}
+#slot-list .note{overflow-wrap:anywhere}
