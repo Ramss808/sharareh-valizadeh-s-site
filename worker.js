@@ -212,16 +212,21 @@ const street = {
   en:'Ground floor, No. 56, Reis Street, Khayyam Jonubi 11, Khayyam Boulevard'
 };
 
+const officePin = {latitude:36.30851647, longitude:59.55739096};
+const neshanMap = 'https://nshn.ir/af_b1VS1yJFtav';
+const googleDirections = 'https://www.google.com/maps/dir/?api=1&destination=' +
+  officePin.latitude + ',' + officePin.longitude;
+
 function visitSection(locale) {
   const en = locale === 'en';
   const address = en ? street.en + ', Mashhad' : 'مشهد، ' + street.fa;
   const duration = key => new Intl.NumberFormat(languageCode(locale)).format(services[key].minutes);
-  const map = 'https://www.google.com/maps/search/?api=1&amp;query=' + encodeURIComponent('مشهد، ' + street.fa);
   return `<section class="visit" id="visit"><div class="wrap visit-grid">
     <div><p class="eyebrow"><span></span>${en ? 'Plan your visit' : 'راهنمای مراجعه'}</p>
     <h2>${en ? 'In-person counseling in Mashhad' : 'مشاوره حضوری در مشهد'}</h2>
     <address>${address}</address>
-    <div class="actions"><a class="quiet" href="${map}">${en ? 'Find the address on Google Maps' : 'جست‌وجوی نشانی در نقشه'}</a>
+    <div class="actions"><a class="quiet" href="${neshanMap}">${en ? 'Open in Neshan' : 'مسیریابی با نشان'}</a>
+    <a class="quiet" href="${htmlEscape(googleDirections)}">${en ? 'Directions in Google Maps' : 'مسیریابی با گوگل‌مپ'}</a>
     <a class="quiet" href="tel:+989151163782"><bdi dir="ltr">${en ? '+98 915 116 3782' : '۰۹۱۵۱۱۶۳۷۸۲'}</bdi></a></div></div>
     <div><p>${en ? `Individual appointments last ${duration('in-person')} minutes and are available in person, online or by phone. In-person couples sessions last ${duration('couples-in-person')} minutes. After you select a time, the practice will call to confirm.` :
     `جلسه فردی ${duration('in-person')} دقیقه است و می‌توانید حضوری، آنلاین یا تلفنی با شراره ولی‌زاده گفت‌وگو کنید. جلسه زوج‌درمانی حضوری ${duration('couples-in-person')} دقیقه است. بعد از ثبت درخواست، برای تأیید نهایی با شما تماس می‌گیریم.`}</p>
@@ -291,7 +296,8 @@ function pageHtml({title, description, main, origin, path, indexable, article, e
     if (path === '/' || path === '/services' || path === '/booking') {
       person.workLocation = {'@id':practice['@id']};
       page.about = [{'@id':person['@id']},{'@id':practice['@id']}];
-      practice.hasMap = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent('مشهد، ' + street.fa);
+      practice.hasMap = neshanMap;
+      practice.geo = {'@type':'GeoCoordinates', ...officePin};
       structured.push(practice, {
         '@type':'Service','@id':origin + '/services#counseling',url:origin + localePath(locale,'/services'),
         name:locale === 'en' ? 'Individual and couples counseling in Mashhad' : 'مشاوره فردی و زوج‌درمانی در مشهد',
