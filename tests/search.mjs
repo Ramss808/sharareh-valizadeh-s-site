@@ -34,6 +34,14 @@ for (const url of urls) {
   assert.equal(pageInfo.url,url);
   assert.equal(pageInfo.isPartOf['@id'],origin+'/#website');
   assert.match(html,/<meta name="robots" content="index,follow">/);
+  if(url.endsWith('/booking')){
+    const english=url.endsWith('/en/booking');
+    assert.ok(html.includes('id="visit-link" href="'+(english?'/en':'/')+'#visit"'));
+    assert.ok(pageInfo.name.includes(english?'Mashhad':'مشهد'));
+    const practice=graph.find(x=>x['@type']==='LocalBusiness');
+    assert.ok(decodeURIComponent(practice.hasMap).includes('خیام جنوبی ۱۱'));
+    assert.ok(pageInfo.about.some(x=>x['@id']===practice['@id']));
+  }
   if(url===origin+'/services'){
     assert.ok(html.includes('برای جلسه اول'));
     assert.equal(graph.find(x=>x['@type']==='BreadcrumbList').itemListElement.at(-1).item,url);

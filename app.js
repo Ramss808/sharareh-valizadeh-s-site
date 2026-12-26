@@ -185,7 +185,9 @@ function wireRegistration() {
 }
 
 async function bookingPage() {
-  const page = createPage(t('گرفتن نوبت مشاوره'), t('نوع جلسه و یکی از وقت‌های آزاد تقویم را انتخاب کنید.'));
+  const directions = main.querySelector('#visit-link');
+  const page = createPage(main.querySelector('h1')?.textContent || t('گرفتن نوبت مشاوره'), t('نوع جلسه و یکی از وقت‌های آزاد تقویم را انتخاب کنید.'));
+  if (directions) page.append(directions);
   const layout = element('div', '', 'page-grid');
   layout.innerHTML = `
     <div class="panel">

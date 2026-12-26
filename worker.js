@@ -288,8 +288,10 @@ function pageHtml({title, description, main, origin, path, indexable, article, e
         {'@type':'ListItem',position:2,name:title.split(' | ')[0],item:page.url}
       ]});
     }
-    if (path === '/' || path === '/services') {
+    if (path === '/' || path === '/services' || path === '/booking') {
       person.workLocation = {'@id':practice['@id']};
+      page.about = [{'@id':person['@id']},{'@id':practice['@id']}];
+      practice.hasMap = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent('مشهد، ' + street.fa);
       structured.push(practice, {
         '@type':'Service','@id':origin + '/services#counseling',url:origin + localePath(locale,'/services'),
         name:locale === 'en' ? 'Individual and couples counseling in Mashhad' : 'مشاوره فردی و زوج‌درمانی در مشهد',
@@ -405,10 +407,12 @@ async function renderPage(request, env, url, ctx) {
       (english ? 'Check session access' : 'بررسی دسترسی به جلسه') +
       '</button></div><p class="note" id="room-status" role="status"></p></section>';
   } else if (path === '/booking' || path === '/manage') {
-    const heading = path === '/booking' ? t('گرفتن نوبت مشاوره') : 'پنل مدیریت';
+    const heading = path === '/booking' ? (locale === 'en' ? 'Book counseling in Mashhad or online' : 'رزرو نوبت مشاوره در مشهد و آنلاین') : 'پنل مدیریت';
     title = heading + ' | ' + name;
-    description = path === '/booking' ? t('تقویم شمسی نوبت‌های مشاوره روان‌شناسی حضوری، آنلاین و تلفنی با شراره ولی زاده.') : 'پنل مدیریت سایت شراره ولی زاده.';
-    const fallback = path === '/booking' ? '<ul>' + Object.values(services).map(service =>
+    description = path === '/booking' ? (locale === 'en' ? 'Check fees and availability for in-person counseling on Khayyam Boulevard in Mashhad, online sessions or phone appointments with Sharareh Valizadeh.' : 'تعرفه و وقت‌های آزاد شراره ولیزاده را ببینید و برای مشاوره حضوری در بلوار خیام مشهد، جلسه آنلاین یا تلفنی درخواست نوبت ثبت کنید.') : 'پنل مدیریت سایت شراره ولی زاده.';
+    const directions = '<a class="quiet" id="visit-link" href="' + route('/') + '#visit">' +
+      (locale === 'en' ? 'Address and directions to the Mashhad practice' : 'نشانی و نقشه مطب در خیام مشهد') + '</a>';
+    const fallback = path === '/booking' ? directions + '<ul>' + Object.values(services).map(service =>
       '<li>' + htmlEscape(t(service.label)) + ' · ' + receiptNumbers[locale].format(service.minutes) + ' ' +
       (locale === 'en' ? 'minutes' : 'دقیقه') + ' · ' + receiptNumbers[locale].format(service.amount / 10) + ' ' + t('تومان') + '</li>'
     ).join('') + '</ul><p>' + (locale === 'en' ? 'Enable JavaScript to choose a time or ' : 'برای انتخاب ساعت، جاوااسکریپت را فعال کنید یا ') +
