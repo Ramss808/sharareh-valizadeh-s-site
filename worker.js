@@ -212,6 +212,21 @@ const street = {
   en:'Ground floor, No. 56, Reis Street, Khayyam Jonubi 11, Khayyam Boulevard'
 };
 
+const profiles = {
+  license: 'https://my.pcoiran.ir/member/62374/79ee1c0c-0889-46ea-a16c-fa9aad6f01b1/',
+  ravandarman: 'https://ravandarman.com/doctor/80721-sharareh-valizadeh',
+  instagram: 'https://www.instagram.com/valizadeh_psychologist/'
+};
+
+function profileLinks(locale) {
+  const labels = locale === 'en'
+    ? ['Verify license 22454', 'Ravandarman', 'Instagram']
+    : ['استعلام پروانه ۲۲۴۵۴', 'روان‌درمان', 'اینستاگرام'];
+  return '<div class="actions">' + Object.values(profiles).map((url,i) =>
+    '<a class="quiet" rel="me noreferrer" href="' + url + '">' + labels[i] + '</a>'
+  ).join('') + '</div>';
+}
+
 const officePin = {latitude:36.30851647, longitude:59.55739096};
 const neshanMap = 'https://nshn.ir/af_b1VS1yJFtav';
 const googleDirections = 'https://www.google.com/maps/dir/?api=1&destination=' +
@@ -271,7 +286,8 @@ function pageHtml({title, description, main, origin, path, indexable, article, e
     if (portrait) meta.push('<meta name="twitter:card" content="summary_large_image">','<meta property="og:image:alt" content="' + h(profileName) + '">','<meta property="og:image" content="' + htmlEscape(portrait) + '">');
     const person = {'@type':'Person', '@id':origin + '/#sharareh', name:profileName, url:origin + localePath(locale,'/'), jobTitle:t('روان‌شناس'), alternateName:['Sharareh Valizadeh','Sharareh Valizade','شراره ولیزاده','شراره ولی‌زاده'],
       knowsAbout:locale === 'en' ? ['Schema therapy','Couples therapy','Individual counseling'] : ['طرحواره‌درمانی','زوج‌درمانی','مشاوره فردی'],
-      hasCredential:{'@type':'EducationalOccupationalCredential',identifier:'22454',
+      sameAs:Object.values(profiles),
+      hasCredential:{url:profiles.license,'@type':'EducationalOccupationalCredential',identifier:'22454',
         name:locale === 'en' ? 'Professional practice license No. 22454' : 'پروانه اشتغال تخصصی شماره ۲۲۴۵۴'}};
     if (portrait) person.image = portrait;
     const practice = {'@type':'LocalBusiness', '@id':origin + '/#practice', name:profileName + ' | ' + t('مشاوره روان‌شناسی'),
@@ -523,6 +539,7 @@ async function renderPage(request, env, url, ctx) {
         const cards=homeContent.reviews.map(r=>'<blockquote class="card" dir="auto"><b>'+r.rating+' / 5</b><p>'+htmlEscape(r.comment)+'</p></blockquote>').join('');
         html=html.replace('<!-- practice-visit -->',()=>'<section class="wrap section feedback"><h2>'+(locale==='en'?'Client feedback':'نظر مراجعان')+'</h2><div class="cards">'+cards+'</div></section><!-- practice-visit -->');
       }
+      html = html.replace('<!-- professional-profiles -->', () => profileLinks(locale));
       html = html.replace('<!-- practice-visit -->', () => visitSection(locale));
       const feature = homeContent.video && env.VIDEOS ? '<section class="wrap section home-video" aria-label="' +
         htmlEscape(localizedVideo(homeContent.video,locale).title) + '">' +

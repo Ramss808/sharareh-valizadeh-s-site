@@ -29,7 +29,17 @@ for (const url of urls) {
   assert.ok(html.includes('rel="canonical" href="'+url+'"'),url);
   assert.equal([...html.matchAll(/<h1\b/g)].length,1,url);
   const graph=JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1])['@graph'];
-  assert.ok(graph.some(x=>x['@type']==='Person'),url);
+  const person=graph.find(x=>x['@type']==='Person');
+  assert.deepEqual(person.sameAs,[
+    'https://my.pcoiran.ir/member/62374/79ee1c0c-0889-46ea-a16c-fa9aad6f01b1/',
+    'https://ravandarman.com/doctor/80721-sharareh-valizadeh',
+    'https://www.instagram.com/valizadeh_psychologist/'
+  ]);
+  assert.equal(person.hasCredential.url,person.sameAs[0]);
+  if(url===origin+'/' || url===origin+'/en'){
+    for(const link of person.sameAs) assert.ok(html.includes('href="'+link+'"'),url);
+    assert.ok(html.includes(url===origin+'/'?'استعلام پروانه ۲۲۴۵۴':'Verify license 22454'));
+  }
   const pageInfo=graph.find(x=>x['@type']==='WebPage');
   assert.equal(pageInfo.url,url);
   assert.equal(pageInfo.isPartOf['@id'],origin+'/#website');
