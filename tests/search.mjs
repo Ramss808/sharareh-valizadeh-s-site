@@ -20,6 +20,7 @@ const xml = await (await get('/sitemap.xml')).text();
 const urls = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m=>m[1]);
 assert.ok(urls.includes(origin+'/') && urls.includes(origin+'/en') && urls.includes(origin+'/services'));
 assert.equal(new Set(urls).size,urls.length);
+let guides=0;
 const links=new Set();
 for (const url of urls) {
   const page = await get(url);
@@ -39,6 +40,15 @@ for (const url of urls) {
   if(url===origin+'/' || url===origin+'/en'){
     for(const link of person.sameAs) assert.ok(html.includes('href="'+link+'"'),url);
     assert.ok(html.includes(url===origin+'/'?'استعلام پروانه ۲۲۴۵۴':'Verify license 22454'));
+  }
+  if(url.includes('/articles/guide-')){
+    guides++;
+    const record=graph.find(x=>x['@type']==='Article');
+    assert.equal(graph.find(x=>x['@type']==='WebPage').mainEntity['@id'],record['@id']);
+    assert.ok(record.citation.length>0,url);
+    for(const ref of record.citation) assert.ok(html.includes('href="'+ref.url+'"'),url);
+    assert.ok(html.includes(url.includes('/en/')?'Related reading':'مطالعه مرتبط'),url);
+    assert.ok(!html.includes('doi.org/10.1037/a0012584'));
   }
   const pageInfo=graph.find(x=>x['@type']==='WebPage');
   assert.equal(pageInfo.url,url);
@@ -71,5 +81,9 @@ for (const url of urls) {
   }
   for(const [,target] of html.matchAll(/<a [^>]*href="(\/[^"]*)"/g)) links.add(target.split('#')[0]);
 }
+assert.equal(guides,26);
 for(const link of links) assert.ok((await get(link,'HEAD')).status<400,link);
+await DB.prepare("UPDATE articles SET published=0 WHERE service_id='couples-therapy'").run();
+const remaining=await (await get('/articles/guide-marriage-counseling')).text();
+assert.ok(!remaining.includes('/articles/guide-couples-therapy'));
 console.log(urls.length,'indexable pages and',links.size,'internal links passed');

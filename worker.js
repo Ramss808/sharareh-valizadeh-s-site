@@ -1,4 +1,4 @@
-import { specialtyDescription, specialtiesPage, specialtiesMenu, specialtyTopics } from './services.js';
+import { guideSection, specialtyDescription, specialtiesPage, specialtiesMenu, specialtyTopics } from './services.js';
 import { languageCode, localePath, textFor, localized, persianContent, translation } from './localization.js';
 import { clean, validId, htmlEscape, publishedEvents, saveEvent, registerEvent, eventCards, eventDetails, publishedVideos, videoPlayer, sourceLink, saveVideo, serveVideo, videoLimit, localizedVideo, eventFields } from './publishing.js';
 import { standaloneAdmin } from './access.js';
@@ -171,19 +171,25 @@ async function publishedArticle(db, id) {
   ).bind(id).first();
 }
 
-function articleSources(raw, locale) {
+function sourceEntries(raw, locale) {
   let sources;
   try { sources = JSON.parse(raw ?? '[]'); }
-  catch { return ''; }
-  if (!Array.isArray(sources)) return '';
-  const english = locale === 'en';
-  const links = sources.flatMap(source => {
+  catch { return []; }
+  if (!Array.isArray(sources)) return [];
+  return sources.flatMap(source => {
     if (!Array.isArray(source)) return [];
     const [fa, en, address] = source;
-    const label = english ? en : fa;
-    if (typeof label !== 'string' || typeof address !== 'string' || !address.startsWith('https://')) return [];
-    return '<li><a class="quiet" href="' + htmlEscape(address) + '">' + htmlEscape(label) + '</a></li>';
+    const label = locale === 'en' ? en : fa;
+    if (!label || typeof label !== 'string' || typeof address !== 'string' || !address.startsWith('https://')) return [];
+    const url = address === 'https://doi.org/10.1037/a0012584' ? 'https://pubmed.ncbi.nlm.nih.gov/18837590/' : address;
+    return [{label,url}];
   });
+}
+
+function articleSources(entries, locale) {
+  const english = locale === 'en';
+  const links = entries.map(({label,url}) =>
+    '<li><a class="quiet" href="' + htmlEscape(url) + '">' + htmlEscape(label) + '</a></li>');
   return links.length ? '<section aria-labelledby="article-sources"><h2 class="article-title" id="article-sources">' +
     (english ? 'Sources' : 'منابع') + '</h2><ul>' + links.join('') + '</ul></section>' : '';
 }
@@ -335,6 +341,10 @@ function pageHtml({title, description, main, origin, path, indexable, article, e
         inLanguage:languageCode(locale), mainEntityOfPage:origin + urlPath, articleSection:article.category,
         publisher:{'@id':person['@id']}};
       if (portrait) record.image = portrait;
+      page.mainEntity = {'@id':origin + urlPath + '#article'};
+      record['@id'] = page.mainEntity['@id'];
+      if (article.entries.length) record.citation = article.entries.map(({url,label}) =>
+        ({'@type':'CreativeWork',name:label,url}));
       if (article.updated_at) record.dateModified = new Date(article.updated_at).toISOString();
       structured.push(record);
     }
@@ -508,6 +518,7 @@ async function renderPage(request, env, url, ctx) {
     if (row) {
       status = 200;
       article = localized(row,locale,articleFields);
+      article.entries = sourceEntries(row.sources_json,locale);
       alternate = article.hasEnglish;
       title = article.title + ' | ' + name;
       description = article.summary;
@@ -515,7 +526,7 @@ async function renderPage(request, env, url, ctx) {
         '</h1><article class="post"><a class="quiet" href="' + route('/articles') + '">' + t('همه مطالب') + '</a><p class="eyebrow">' +
         '<a href="' + route('/articles?category=' + encodeURIComponent(article.category)) + '"' + tagged(article) + '>' + htmlEscape(article.category) +
         '</a></p><p class="lead"' + tagged(article) + '>' + htmlEscape(article.summary) + '</p><p class="body"' + tagged(article) + '>' +
-        htmlEscape(article.body) + '</p>' + articleSources(row.sources_json,locale) +
+        htmlEscape(article.body) + '</p>' + guideSection(article,locale,serviceLinks) + articleSources(article.entries,locale) +
         '<p class="notice">' + (locale === 'en' ? 'This article is educational and cannot replace a personal assessment.' :
         'این مطلب برای آگاهی عمومی است و جای ارزیابی فردی توسط متخصص را نمی‌گیرد.') +
         '</p><div class="actions"><a class="btn" href="' + route('/booking') + '">' + t('گرفتن نوبت مشاوره') +
