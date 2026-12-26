@@ -12,7 +12,7 @@ assert.equal((await get('/sitemap.xml')).status,404);
 assert.match((await get('/')).headers.get('X-Robots-Tag'),/^noindex/);
 env.SEO_PUBLIC='true';
 assert.ok((await (await get('/robots.txt')).text()).includes('Sitemap: '+origin+'/sitemap.xml'));
-for (const path of ['/manage','/therapy-room','/en/therapy-room','/api/booking-options','/missing']) {
+for (const path of ['/survey','/manage','/therapy-room','/en/therapy-room','/api/booking-options','/missing']) {
   assert.match((await get(path)).headers.get('X-Robots-Tag'),/^noindex/,path);
 }
 assert.equal((await get('/services/')).headers.get('location'), origin+'/services');
@@ -30,6 +30,14 @@ for (const url of urls) {
   assert.equal([...html.matchAll(/<h1\b/g)].length,1,url);
   const graph=JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1])['@graph'];
   assert.ok(graph.some(x=>x['@type']==='Person'),url);
+  const pageInfo=graph.find(x=>x['@type']==='WebPage');
+  assert.equal(pageInfo.url,url);
+  assert.equal(pageInfo.isPartOf['@id'],origin+'/#website');
+  assert.match(html,/<meta name="robots" content="index,follow">/);
+  if(url===origin+'/services'){
+    assert.ok(html.includes('برای جلسه اول'));
+    assert.equal(graph.find(x=>x['@type']==='BreadcrumbList').itemListElement.at(-1).item,url);
+  }
   if(url===origin+'/') {
     assert.ok(graph.some(x=>x['@type']==='LocalBusiness' && x.address.addressLocality==='مشهد' && !x.founder));
     assert.ok(html.includes('شراره ولیزاده') && html.includes('روانشناس در مشهد'));

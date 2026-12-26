@@ -225,6 +225,8 @@ function visitSection(locale) {
     <a class="quiet" href="tel:+989151163782"><bdi dir="ltr">${en ? '+98 915 116 3782' : '۰۹۱۵۱۱۶۳۷۸۲'}</bdi></a></div></div>
     <div><p>${en ? `Individual appointments last ${duration('in-person')} minutes and are available in person, online or by phone. In-person couples sessions last ${duration('couples-in-person')} minutes. After you select a time, the practice will call to confirm.` :
     `جلسه فردی ${duration('in-person')} دقیقه است و می‌توانید حضوری، آنلاین یا تلفنی با شراره ولی‌زاده گفت‌وگو کنید. جلسه زوج‌درمانی حضوری ${duration('couples-in-person')} دقیقه است. بعد از ثبت درخواست، برای تأیید نهایی با شما تماس می‌گیریم.`}</p>
+    <details><summary>${en ? 'What should I bring to my first session?' : 'برای جلسه اول چه چیزی آماده کنم؟'}</summary>
+    <p>${en ? 'You can start with one recent situation that led you to seek support. Think about what happened, how you felt and what you would like to change. You do not need a diagnosis before booking.' : 'می‌توانید با یک اتفاق اخیر شروع کنید که باعث شد به فکر مشاوره بیفتید. چه اتفاقی افتاد، چه احساسی داشتید و دوست دارید چه چیزی تغییر کند؟ برای گرفتن نوبت لازم نیست از قبل نام مشکلتان را بدانید.'}</p></details>
     <div class="actions"><a class="btn" href="${localePath(locale,'/booking')}">${en ? 'View fees and availability' : 'مشاهده تعرفه و وقت‌های آزاد'}</a></div></div>
     </div></section>`;
 }
@@ -273,7 +275,19 @@ function pageHtml({title, description, main, origin, path, indexable, article, e
         streetAddress:street[locale]},
       areaServed:{'@type':'City',name:locale === 'en' ? 'Mashhad' : 'مشهد'}};
     if (portrait) practice.image = portrait;
-    const structured = [{'@type':'WebSite', '@id':origin + '/#website', name:profileName, url:origin + localePath(locale,'/'), inLanguage:languageCode(locale)}, person];
+    const website = {'@type':'WebSite','@id':origin + '/#website',name:siteName,url:origin + '/',
+      alternateName:['شراره ولیزاده','Sharareh Valizadeh'],inLanguage:['fa-IR','en'],publisher:{'@id':person['@id']}};
+    const page = {'@type':'WebPage','@id':origin + urlPath + '#page',url:origin + urlPath,
+      name:title,description,inLanguage:languageCode(locale),isPartOf:{'@id':website['@id']}};
+    if (path === '/') page.mainEntity = {'@id':person['@id']};
+    if (path === '/services') page.mainEntity = {'@id':origin + '/services#counseling'};
+    const structured = [website,person,page];
+    if (publicPages.includes(path) && path !== '/') {
+      structured.push({'@type':'BreadcrumbList',itemListElement:[
+        {'@type':'ListItem',position:1,name:profileName,item:origin + localePath(locale,'/')},
+        {'@type':'ListItem',position:2,name:title.split(' | ')[0],item:page.url}
+      ]});
+    }
     if (path === '/' || path === '/services') {
       person.workLocation = {'@id':practice['@id']};
       structured.push(practice, {
@@ -373,7 +387,7 @@ async function renderPage(request, env, url, ctx) {
   } else if (path === '/services') {
     title = (locale === 'en' ? 'Specialist counseling services in Mashhad and online' : 'خدمات تخصصی روان‌شناسی در مشهد و آنلاین') + ' | ' + name;
     description = specialtyDescription(locale);
-    main = specialtiesPage(locale, serviceLinks);
+    main = specialtiesPage(locale, serviceLinks) + visitSection(locale);
   } else if (path === '/survey') {
     status=200;
     title='نظرسنجی خصوصی';
