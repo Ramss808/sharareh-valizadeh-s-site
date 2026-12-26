@@ -806,7 +806,7 @@ export async function sendDueSurveys(env) {
     WHERE b.is_test=0 AND r.state='queued' AND r.due<=? AND r.due>?
     ORDER BY r.due LIMIT 12`).bind(Date.now(),Date.now()-surveyDay).all();
   for (const row of results) {
-    const token = toHex(crypto.getRandomValues(new Uint8Array(16)));
+    const token = toHex(crypto.getRandomValues(new Uint8Array(10)));
     const claim = await db.prepare(`UPDATE session_reviews SET state='sending',digest=?,expires=?
       WHERE id=? AND state='queued'`).bind(await tokenDigest(token),Date.now()+7*surveyDay,row.id).run();
     if (!claim.meta.changes) continue;
@@ -849,8 +849,8 @@ async function surveyAction(env,path,body) {
       AND (consent=1 OR ?='hidden')`).bind(body.visibility,body.id,body.visibility).run();
     return result.meta.changes ? json({ok:true}) : failure('اجازه انتشار وجود ندارد.',403);
   }
-  const invalid=()=>failure('لینک معتبر نیست، قبلاً استفاده شده یا مهلت آن گذشته است.',404);
-  if(typeof body.token!=='string'|| !/^[a-f0-9]{32}$/.test(body.token)) return invalid();
+  const invalid=()=>failure('کد معتبر نیست، قبلاً استفاده شده یا مهلت آن گذشته است.',404);
+  if(typeof body.token!=='string'|| !/^(?:[a-f0-9]{20}|[a-f0-9]{32})$/.test(body.token)) return invalid();
   const hash=await tokenDigest(body.token);
   const valid="digest=? AND expires>? AND due<=? AND state IN ('submitted','sending','uncertain')";
   if(path==='/api/survey/check') return await db.prepare('SELECT id FROM session_reviews WHERE '+valid)

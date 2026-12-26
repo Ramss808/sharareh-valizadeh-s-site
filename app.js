@@ -816,6 +816,44 @@ function wireTherapyRoom() {
   check();
 }
 
+function wireInvitation() {
+  const box=element('details','','wrap invitation');
+  box.lang='fa';
+  box.dir='rtl';
+  box.innerHTML=`<summary>کد دعوت</summary>
+    <form autocomplete="off">
+      <label class="field">کد شخصی پیامک را وارد کنید
+        <input required dir="ltr" spellcheck="false" autocapitalize="off" maxlength="64" autocomplete="off">
+      </label>
+      <button class="btn small">ادامه</button>
+      <p role="status" hidden></p>
+    </form>`;
+  main.append(box);
+  const form=box.querySelector('form');
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const button=form.querySelector('button');
+    const message=form.querySelector('p');
+    const token=form.querySelector('input').value.toLowerCase().replace(/[۰-۹٠-٩]/g,d=>String(d.charCodeAt(0)&15)).replace(/[\s-]/g,'');
+    button.disabled=true;
+    try {
+      await api('/survey/check',{token});
+      form.reset();
+      box.remove();
+      const page=element('section','','wrap survey');
+      page.dir='rtl';
+      page.lang='fa';
+      page.append(element('h2','نظرسنجی خصوصی'),message);
+      main.append(page);
+      showSurvey(page,message,token);
+      page.tabIndex=-1;
+      page.focus({preventScroll:true});
+      page.scrollIntoView({block:'start'});
+    } catch(error) { notice(message,error.message,true); }
+    finally {button.disabled=false;}
+  };
+}
+
 async function surveyPage() {
   const token=location.hash.slice(1);
   history.replaceState(null,'',location.pathname);
@@ -825,9 +863,13 @@ async function surveyPage() {
   message.setAttribute('role','status');
   page.append(message);
   try {
-    if(!/^[a-f0-9]{32}$/.test(token)) throw new Error('برای شرکت در نظرسنجی، لینک شخصی داخل پیامک را باز کنید.');
+    if(!/^[a-f0-9]{32}$/.test(token)) throw new Error('کد پیامک را در بخش «کد دعوت» پایین صفحه اصلی وارد کنید.');
     await api('/survey/check',{token});
   } catch(error) { notice(message,error.message,true); return; }
+  showSurvey(page,message,token);
+}
+
+function showSurvey(page,message,token) {
   const form=element('form','','panel');
   form.innerHTML=`
     <p>از اعتمادتان ممنونیم. شرکت در این نظرسنجی اختیاری است. لطفاً نام، شماره تماس یا جزئیات شخصی جلسه را ننویسید.</p>
@@ -908,7 +950,8 @@ function showSurveyAdmin(panel,data,mutate) {
   }
 }
 
-if(route==='/survey') surveyPage();
+if(route==='/') wireInvitation();
+else if(route==='/survey') surveyPage();
 else if (route === '/booking') bookingPage();
 else if (route === '/manage') managePage();
 else if (route === '/therapy-room') wireTherapyRoom();
