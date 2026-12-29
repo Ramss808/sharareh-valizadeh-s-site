@@ -50,6 +50,7 @@ for (const url of urls) {
     assert.ok(html.includes(url.includes('/en/')?'Related reading':'مطالعه مرتبط'),url);
     assert.ok(!html.includes('doi.org/10.1037/a0012584'));
   }
+  if(url===origin+'/en') assert.ok(html.includes('<h1>Sharareh Valizadeh<br><em>Psychologist in Mashhad</em></h1>'));
   const pageInfo=graph.find(x=>x['@type']==='WebPage');
   assert.equal(pageInfo.url,url);
   assert.equal(pageInfo.isPartOf['@id'],origin+'/#website');
@@ -77,6 +78,8 @@ for (const url of urls) {
   }
   if(url===origin+'/') {
     assert.ok(graph.some(x=>x['@type']==='LocalBusiness' && x.address.addressLocality==='مشهد' && !x.founder));
+    assert.match(html, /<title>شراره ولی زاده .*مشهد/);
+    assert.ok(html.includes('<h1>شراره ولی زاده<br><em>روانشناس در مشهد</em></h1>'));
     assert.ok(html.includes('شراره ولیزاده') && html.includes('روانشناس در مشهد'));
   }
   for(const [,target] of html.matchAll(/<a [^>]*href="(\/[^"]*)"/g)) links.add(target.split('#')[0]);
