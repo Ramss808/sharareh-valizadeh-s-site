@@ -548,6 +548,7 @@ async function renderPage(request, env, url, ctx) {
       article.entries = sourceEntries(row.sources_json,locale);
       alternate = article.hasEnglish;
       const localTitles = new Map([
+        ['guide-anxiety-stress-depression','اضطراب و نگرانی شبانه | مشاوره فردی در مشهد و آنلاین'],
         ['guide-couples-therapy','زوج‌درمانی در مشهد | جلسه اول، هزینه و نوبت'],
         ['guide-marriage-counseling','مشاوره پیش از ازدواج در مشهد | پرسش‌های جلسه اول'],
         ['first-session','اولین جلسه مشاوره در مشهد | آمادگی، هزینه و مدت جلسه']

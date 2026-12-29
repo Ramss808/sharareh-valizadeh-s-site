@@ -39,6 +39,16 @@ for (const url of urls) {
     assert.ok(html.includes('href="/booking#couples-in-person"'));
     assert.ok(html.includes('وقتی یکی اصرار'));
   }
+  for (const [slug,phrase] of Object.entries({
+    'couples-therapy':'همسرم نمی‌خواهد',
+    'marriage-counseling':'مسئولیت‌ها مشترک است',
+    'anxiety-stress-depression':'نگرانی شبانه'
+  })) {
+    if(url.endsWith('/articles/guide-'+slug)){
+      assert.equal(html.includes(phrase),!url.includes('/en/'),url);
+      assert.ok(html.includes('href="/booking#in-person"') || url.includes('/en/'),url);
+    }
+  }
   const graph=JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1])['@graph'];
   const person=graph.find(x=>x['@type']==='Person');
   assert.deepEqual(person.sameAs,[
