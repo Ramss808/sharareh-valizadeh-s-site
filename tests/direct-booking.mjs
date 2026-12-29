@@ -44,3 +44,13 @@ await Promise.all(tasks);
 assert.equal(calls.length,7);
 assert.ok(calls.slice(5).every(s=>s.bodyId===624900 && s.args.length===2 && !s.args.includes(b.name)));
 console.log('PASS')
+
+assert.equal((await req('admin')).status,403);
+assert.equal((await req('metrics',{event:'booking'})).status,400);
+for (const event of ['google','click','calendar','click']) {
+  assert.equal((await req('metrics',{event})).status,200);
+}
+const totals=await DB.prepare('SELECT event,sum(total) AS n FROM daily_metrics GROUP BY event').all();
+assert.equal(totals.results.find(row=>row.event==='click').n,2);
+assert.ok(totals.results.some(row=>row.event==='booking' && row.n>=1));
+console.log('Metrics PASS');

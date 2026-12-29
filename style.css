@@ -311,3 +311,11 @@ html{scroll-padding-block:20px 96px}
 .invitation summary{cursor:pointer;font-weight:700;padding:12px 0;text-align:center}
 .invitation form{padding:18px;border:1px solid var(--line);border-radius:16px;background:var(--white)}
 .invitation input{font-family:monospace;font-size:1rem}
+
+.metrics{margin-block:1.5rem}
+.metrics summary{cursor:pointer;font-weight:700}
+.metric-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:.6rem;margin-top:1rem}
+.metric-cards>div{background:#edf2e8;color:#183b32;padding:1rem;border-radius:1rem;font-size:.9rem}
+.metric-cards strong{display:block;font-size:1.6rem}
+.metric-row{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;font-size:.9rem;padding-block:.4rem;border-bottom:1px solid #deded6}
+.metric-row meter{flex:1;min-width:60px;height:1.25rem}

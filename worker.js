@@ -630,6 +630,12 @@ async function crawlerFile(env, path) {
     {headers:{'Content-Type':'application/xml; charset=utf-8'}});
 }
 
+const metricDay = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tehran'}).format(new Date());
+async function incrementMetric(db,event) {
+  await db.prepare('INSERT INTO daily_metrics(day,event,total) VALUES(?,?,1) ON CONFLICT(day,event) DO UPDATE SET total=total+1')
+    .bind(metricDay(),event).run();
+}
+
 async function api(request, env, url, ctx) {
   const path = url.pathname;
   const db = env.DB;
@@ -690,13 +696,21 @@ async function api(request, env, url, ctx) {
           .bind(now - MINUTE),
         db.prepare('SELECT starts_at FROM closed_slots WHERE starts_at > ? ORDER BY starts_at').bind(now)
       ]);
-      return json({slots:slots.results, articles:articles.results, sms:sms.results, closed:closed.results,
+      const today=metricDay();
+      const {results:rows}=await db.prepare("SELECT day,event,total FROM daily_metrics WHERE day>=date(?,'-89 days')").bind(today).all();
+      return json({metrics:{today,rows},slots:slots.results, articles:articles.results, sms:sms.results, closed:closed.results,
         survey:await surveyAdmin(env,now), services:serviceTopics, warnings:bookingWarnings(env)});
     }
     return failure('صفحه پیدا نشد.', 404);
   }
   if (method !== 'POST') return failure('روش درخواست پشتیبانی نمی‌شود.', 405);
   if (request.headers.get('Origin') !== url.origin) return failure('درخواست معتبر نیست.',403);
+  if(path==='/api/metrics'){
+    const payload=await readBody(request,80);
+    if(!['direct','google','click','calendar'].includes(payload?.event)) return failure('درخواست معتبر نیست.',400);
+    await incrementMetric(db,payload.event);
+    return json({ok:true});
+  }
   const adminRoute = path.startsWith('/api/admin/');
   const sessionAction = path.match(/^\/api\/admin\/session\/(setup|login|logout)$/)?.[1];
   if (adminRoute && !sessionAction && !await isAdmin(request, env)) return failure('برای دسترسی، پنل را با رمز باز کنید.',403);
@@ -772,6 +786,9 @@ async function api(request, env, url, ctx) {
   if(path==='/api/admin/weekly') return weeklyAction(env,body);
   if (path === '/api/bookings' || path === '/api/admin/bookings') {
     const {status, error, reference} = await reserveAppointment(env, body, ctx, path==='/api/admin/bookings');
+    if(status===201 && path==='/api/bookings') {
+      await incrementMetric(db,'booking').catch(()=>console.warn('Booking metric unavailable'));
+    }
     return error ? failure(error, status) : json({reference}, status);
   }
   if (path === '/api/admin/sms/retry') {

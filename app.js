@@ -184,7 +184,74 @@ function wireRegistration() {
   });
 }
 
+// A tab-local flag, never sent to the server. No user or page identifiers.
+function countEvent(event) {
+  fetch('/api/metrics',{method:'POST',credentials:'omit',referrerPolicy:'no-referrer',
+    keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({event})}).catch(()=>{});
+}
+function trackPublicVisit() {
+  if (!/^\/(?:$|booking$|services$|(?:articles|events|videos)(?:\/|$))/.test(route) ||
+      navigator.doNotTrack==='1' || navigator.globalPrivacyControl) return;
+  const now=Date.now();
+  let fresh=true;
+  try {
+    fresh=now-Number(sessionStorage.getItem('lastVisit'))>1800000;
+    sessionStorage.setItem('lastVisit',String(now));
+  } catch { /* Without storage each page is counted independently. */ }
+  const google=/^(www\.)?google\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/.test(new URL(document.referrer || location.href).hostname);
+  if (fresh || google) countEvent(google?'google':'direct');
+  document.addEventListener('click',e=>{
+    const a=e.target.closest('a');
+    if(a && a.origin===location.origin && /^\/(en\/)?booking$/.test(a.pathname)) countEvent('click');
+  });
+  return true;
+}
+const metricsEnabled=trackPublicVisit();
+
+function drawMetrics(panel,data) {
+  const format=n=>n.toLocaleString('fa-IR',{maximumFractionDigits:1});
+  const names=['نشست‌ها','ورود از گوگل','کلیک نوبت','باز شدن تقویم','درخواست ثبت‌شده','درخواست در هر ۱۰۰ نشست'];
+  const unit=panel.querySelector('select');
+  const output=panel.querySelector('.metrics-output');
+  unit.onchange=()=>{
+    const length=Number(unit.value);
+    const count=length===1?7:length===7?4:3;
+    const groups=Array.from({length:count},()=>[0,0,0,0,0]);
+    const today=Date.parse(data.today);
+    for(const {day,event,total} of data.rows){
+      const group=groups[Math.floor((today-Date.parse(day))/(86400000*length))];
+      if(!group) continue;
+      if(event==='google'||event==='direct') group[0]+=total;
+      const i=['','google','click','calendar','booking'].indexOf(event);
+      if(i>0) group[i]+=total;
+    }
+    const totals=names.slice(0,5).map((_,i)=>groups.reduce((sum,g)=>sum+g[i],0));
+    const cards=element('div','','metric-cards');
+    names.forEach((name,i)=>{
+      const box=element('div',name);
+      box.append(element('strong',i<5?format(totals[i]):totals[0]?format(100*totals[4]/totals[0]):'—'));
+      cards.append(box);
+    });
+    output.replaceChildren(cards);
+    const date=days=>new Date(today-days*86400000).toLocaleDateString('fa-IR',{timeZone:'UTC',month:'short',day:'numeric'});
+    const peak=Math.max(1,...groups.map(g=>g[0]));
+    output.append(element('p','روند نشست‌ها و درخواست‌ها از امروز به عقب'));
+    groups.forEach((g,i)=>{
+      const row=element('div','','metric-row');
+      const bar=document.createElement('meter');
+      bar.max=peak;
+      bar.value=g[0];
+      bar.setAttribute('aria-label','نشست‌ها');
+      row.append(element('span',length===1?date(i):date((i+1)*length-1)+' تا '+date(i*length)),bar,
+        element('span',format(g[0])+' نشست · '+format(g[4])+' درخواست'));
+      output.append(row);
+    });
+  };
+  unit.onchange();
+}
+
 async function bookingPage() {
+  let calendarCounted=false;
   const directions = main.querySelector('#visit-link');
   const page = createPage(main.querySelector('h1')?.textContent || t('گرفتن نوبت مشاوره'), t('نوع جلسه و یکی از وقت‌های آزاد تقویم را انتخاب کنید.'));
   if (directions) page.append(directions);
@@ -320,6 +387,10 @@ async function bookingPage() {
 
       const selected = available.has(previousDate) ? previousDate : null;
       calendarView = mountCalendar(calendar, {locale,available, selected, initialMonth:calendarView?.month ?? visibleMonth ?? slots[0]?.starts_at, onSelect:selectDate});
+      if(metricsEnabled && !calendarCounted) {
+        calendarCounted=true;
+        countEvent('calendar');
+      }
       notice(calendarStatus, slots.length ? t('یکی از روزهای دارای وقت آزاد را انتخاب کنید.') :
         t('برای این نوع جلسه هنوز وقت آزادی در تقویم نیست.'));
       if (selected !== null) selectDate(selected, false);
@@ -430,6 +501,13 @@ async function managePage() {
     } catch (error) { notice(status, error.message, true); logout.disabled = false; }
   });
   page.append(logout);
+  const metrics=element('details','','panel metrics');
+  metrics.innerHTML=`<summary>آمار بازدید و درخواست نوبت</summary>
+    <label class="field">بازه تا امروز به وقت تهران<select>
+    <option value="1">روزانه · ۷ روز</option><option value="7">هفتگی · ۴ هفته</option><option value="30">ماهانه · ۳ دوره ۳۰ روزه</option></select></label>
+    <div class="metrics-output"></div>
+    <p class="note">نشست تخمینی است. هر تب پس از ۳۰ دقیقه فاصله بین صفحات یا ورود از گوگل، نشست تازه حساب می‌شود. بدون حافظه مرورگر هر صفحه یک نشست است. ورود گوگل فقط با ارجاع قابل تشخیص ثبت می‌شود. کلیک‌ها ممکن است تکراری باشند. درخواست‌ها شامل ثبت موفق سایت حتی در صورت لغو بعدی هستند. نسبت درخواست به نشست تقریبی است و حضور در جلسه را نشان نمی‌دهد. آمار از زمان نصب ثبت می‌شود.</p>`;
+  page.append(metrics);
   const layout = element('div', '', 'manage-grid');
   layout.innerHTML = `
     <section class="panel"><h2>تقویم مشترک</h2>
@@ -657,6 +735,7 @@ async function managePage() {
   }
 
   function render() {
+    if(state.metrics) drawMetrics(metrics,state.metrics);
     showSurveyAdmin(layout.querySelector('#survey-admin'),state.survey,mutate);
     const readiness = layout.querySelector('#booking-readiness');
     readiness.textContent = ['رزرو مستقیم فعال است.', ...state.warnings].join(' ');
