@@ -108,6 +108,12 @@ for (const url of urls) {
   for(const [,target] of html.matchAll(/<a [^>]*href="(\/[^"]*)"/g)) links.add(target.split('#')[0]);
 }
 assert.equal(guides,26);
+for(const id of ['emotional-affair','emotional-dependence','after-breakup','self-esteem','schema-therapy']){
+  const path='/articles/'+id;
+  assert.ok(urls.includes(origin+path));
+  const html=await (await get(path)).text();
+  for(const key of ['article-sources','/booking#in-person','/booking#online']) assert.ok(html.includes(key),id);
+}
 for(const link of links) assert.ok((await get(link,'HEAD')).status<400,link);
 await DB.prepare("UPDATE articles SET published=0 WHERE service_id='couples-therapy'").run();
 const remaining=await (await get('/articles/guide-marriage-counseling')).text();

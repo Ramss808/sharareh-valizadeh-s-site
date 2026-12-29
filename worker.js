@@ -279,6 +279,9 @@ function sessionChoices(keys) {
 }
 
 function bookingGuide(article) {
+  if (['emotional-affair','emotional-dependence','after-breakup','self-esteem','schema-therapy'].includes(article.id)) {
+    return '<h2 class="article-title">اگر مایلید جلسه فردی داشته باشید</h2><p>برای مشاهده زمان‌های آزاد، جلسه حضوری در خیام مشهد یا جلسه آنلاین را انتخاب کنید. پس از ثبت درخواست، برای تأیید نهایی با شما تماس می‌گیریم.</p>' + sessionChoices(['in-person','online']);
+  }
   const pair = ['guide-couples-therapy','guide-marriage-counseling'].includes(article.id);
   if (pair) {
     const example = article.id === 'guide-couples-therapy'
