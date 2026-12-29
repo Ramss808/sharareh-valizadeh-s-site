@@ -232,13 +232,15 @@ async function bookingPage() {
   }
   contact.hidden = false;
   const options = layout.querySelector('#service-options');
+  const requested = location.hash.slice(1);
+  const initialService = Object.hasOwn(config.services, requested) ? requested : 'in-person';
   for (const [key, service] of Object.entries(config.services)) {
     const label = element('label', '', 'choice service-option');
     const control = document.createElement('input');
     control.type = 'radio';
     control.name = 'modality';
     control.value = key;
-    control.checked = key === 'in-person';
+    control.checked = key === initialService;
     const details = element('span', '', 'service-description');
     details.append(element('strong', t(service.label)),
       element('span', durationLabel(service.minutes) + ' · ' + priceLabel(service.amount)));

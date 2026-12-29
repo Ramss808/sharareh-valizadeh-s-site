@@ -268,6 +268,31 @@ function canonicalOrigin(env) {
   } catch { return null; }
 }
 
+// Keep displayed fees and the calendar on the same service definitions.
+function sessionChoices(keys) {
+  const format = receiptNumbers.fa.format;
+  const labels = {'in-person':'مشاوره فردی حضوری',online:'مشاوره آنلاین',phone:'مشاوره تلفنی','couples-in-person':'زوج‌درمانی حضوری'};
+  return '<ul>' + keys.map(key => {
+    const {minutes,amount} = services[key];
+    return `<li><a class="quiet" href="/booking#${key}">${labels[key]}</a> · ${format(minutes)} دقیقه · ${format(amount / 10)} تومان</li>`;
+  }).join('') + '</ul>';
+}
+
+function bookingGuide(article) {
+  const pair = ['guide-couples-therapy','guide-marriage-counseling'].includes(article.id);
+  if (pair) {
+    const example = article.id === 'guide-couples-therapy'
+      ? '<h2 class="article-title">وقتی یکی اصرار می‌کند و دیگری سکوت می‌کند</h2><p>فرض کنید یکی می‌گوید «چرا جوابم را نمی‌دهی؟» و دیگری از اتاق بیرون می‌رود. برای جلسه اول می‌توانید به‌جای مرور تمام اختلاف‌ها، همین چند دقیقه را تعریف کنید. قبل از سکوت چه اتفاقی افتاد؟ هر کدام چه برداشتی از رفتار دیگری داشتید؟ دوست داشتید دفعه بعد چه چیزی فرق کند؟</p>'
+      : '<h2 class="article-title">یک سؤال برای پیش از ازدواج درباره خانواده‌ها</h2><p>فرض کنید هر دو خانواده برای یک شب تعطیل دعوتتان کرده‌اند و یکی از شما نیاز به استراحت دارد. هر نفر جداگانه بنویسد چه تصمیمی می‌گیرد و چه کسی آن را به خانواده‌ها می‌گوید. اگر پاسخ‌ها متفاوت بود، در جلسه می‌توانید درباره انتظارتان از همراهی و مرزبندی صحبت کنید.</p>';
+    return example + `<h2 class="article-title">برای جلسه دونفره در مشهد چه زمانی بگیریم؟</h2>
+    <p>اگر هر دو می‌خواهید در جلسه شرکت کنید، برای هر دو نفر یک وقت زوج‌درمانی در خیام مشهد انتخاب کنید. اگر می‌خواهید ابتدا به‌تنهایی درباره رابطه صحبت کنید، می‌توانید جلسه فردی بگیرید.</p>
+    ${sessionChoices(['couples-in-person','in-person'])}`;
+  }
+  if (article.id === 'first-session') return '<h2 class="article-title">هزینه و مدت جلسه مشاوره در مشهد و آنلاین</h2>' + sessionChoices(Object.keys(services));
+  if (article.id === 'guide-anxiety-stress-depression') return '<h2 class="article-title">جلسه فردی در مشهد یا آنلاین؟</h2><p>اگر در خانه فضای خصوصی ندارید، مطب خیام می‌تواند برای گفت‌وگو راحت‌تر باشد. اگر رفت‌وآمد دشوار است، برای جلسه آنلاین جایی انتخاب کنید که بتوانید با خیال راحت حرف بزنید.</p>' + sessionChoices(['in-person','online']);
+  return '';
+}
+
 function pageHtml({title, description, main, origin, path, indexable, article, event, locale, alternate, query, contactEmail, contactTelegram}) {
   const h = value => htmlEscape(value);
   const t = value => textFor(locale,value);
@@ -421,7 +446,9 @@ async function renderPage(request, env, url, ctx) {
   } else if (path === '/services') {
     title = (locale === 'en' ? 'Specialist counseling services in Mashhad and online' : 'مشاوره فردی و زوج‌درمانی در مشهد') + ' | ' + name;
     description = specialtyDescription(locale);
-    main = specialtiesPage(locale, serviceLinks) + visitSection(locale);
+    main = specialtiesPage(locale, serviceLinks, locale === 'fa' ?
+      '<h2>هزینه مشاوره در مشهد چقدر است؟</h2><p>برای دیدن وقت‌های آزاد روی نوع جلسه بزنید. انتخاب نوع جلسه قابل تغییر است.</p>' +
+      sessionChoices(Object.keys(services)) + '<p>پس از ثبت درخواست، برای تأیید نهایی با شما تماس می‌گیریم.</p>' : '') + visitSection(locale);
   } else if (path === '/survey') {
     status=200;
     title='نظرسنجی خصوصی';
@@ -520,7 +547,13 @@ async function renderPage(request, env, url, ctx) {
       article = localized(row,locale,articleFields);
       article.entries = sourceEntries(row.sources_json,locale);
       alternate = article.hasEnglish;
-      title = article.title + ' | ' + name;
+      const localTitles = new Map([
+        ['guide-couples-therapy','زوج‌درمانی در مشهد | جلسه اول، هزینه و نوبت'],
+        ['guide-marriage-counseling','مشاوره پیش از ازدواج در مشهد | پرسش‌های جلسه اول'],
+        ['first-session','اولین جلسه مشاوره در مشهد | آمادگی، هزینه و مدت جلسه']
+      ]);
+      title = (locale === 'fa' && localTitles.get(article.id) || article.title) + ' | ' + name;
+      const guide = locale === 'fa' ? bookingGuide(article) : '';
       description = article.summary;
       main = '<section class="wrap page" data-rendered="true">' + note(article) + '<h1' + tagged(article) + '>' + htmlEscape(article.title) +
         '</h1><article class="post"><a class="quiet" href="' + route('/articles') + '">' + t('همه مطالب') + '</a><p class="eyebrow">' +
@@ -529,11 +562,12 @@ async function renderPage(request, env, url, ctx) {
         htmlEscape(article.body) + '</p>' + guideSection(article,locale,serviceLinks) + articleSources(article.entries,locale) +
         '<p class="notice">' + (locale === 'en' ? 'This article is educational and cannot replace a personal assessment.' :
         'این مطلب برای آگاهی عمومی است و جای ارزیابی فردی توسط متخصص را نمی‌گیرد.') +
-        '</p><p><a class="quiet" href="' + route('/') + '#about">' +
+        '</p>' + guide + '<p><a class="quiet" href="' + route('/') + '#about">' +
         (locale === 'en' ? 'About Sharareh Vali Zadeh, psychologist in Mashhad' : 'درباره شراره ولی‌زاده، روانشناس در مشهد') +
         '</a> · <a class="quiet" href="' + route('/') + '#visit">' +
         (locale === 'en' ? 'Office directions' : 'مسیر مطب در خیام') +
-        '</a></p><div class="actions"><a class="btn" href="' + route('/booking') + '">' + t('گرفتن نوبت مشاوره') +
+        '</a></p><div class="actions"><a class="btn" href="' + route('/booking') + (locale === 'fa' && article.id === 'guide-couples-therapy' ? '#couples-in-person' : '') + '">' +
+        (locale === 'fa' ? (article.id === 'guide-couples-therapy' ? 'مشاهده وقت‌های زوج‌درمانی' : 'مشاهده هزینه و وقت‌های آزاد') : t('گرفتن نوبت مشاوره')) +
         '</a><a class="quiet" href="' + route('/services') + '">' + (locale === 'en' ? 'Counseling services' : 'خدمات مشاوره در مشهد و آنلاین') + '</a></div></article></section>';
     }
   }

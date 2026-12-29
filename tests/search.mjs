@@ -29,6 +29,16 @@ for (const url of urls) {
   const html=await page.text();
   assert.ok(html.includes('rel="canonical" href="'+url+'"'),url);
   assert.equal([...html.matchAll(/<h1\b/g)].length,1,url);
+  if (url === origin + '/services' || url === origin + '/articles/first-session') {
+    for (const mode of ['in-person','online','phone','couples-in-person']) {
+      assert.ok(html.includes('href="/booking#' + mode + '"'), url);
+    }
+  }
+  if (url === origin + '/articles/guide-couples-therapy') {
+    assert.match(html, /<title>زوج‌درمانی در مشهد/);
+    assert.ok(html.includes('href="/booking#couples-in-person"'));
+    assert.ok(html.includes('وقتی یکی اصرار'));
+  }
   const graph=JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1])['@graph'];
   const person=graph.find(x=>x['@type']==='Person');
   assert.deepEqual(person.sameAs,[

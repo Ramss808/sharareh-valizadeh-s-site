@@ -62,7 +62,7 @@ export function specialtiesMenu(locale, articles) {
     ).join('') + '</ul></div>';
 }
 
-export function specialtiesPage(locale, articles) {
+export function specialtiesPage(locale, articles, fees = '') {
   const english = locale === 'en';
   const heading = english ? 'Specialist counseling services' : 'مشاوره فردی و زوج‌درمانی در مشهد';
   const approach = english ? 'Therapeutic approach: schema therapy' : 'رویکرد درمانی: طرحواره‌درمانی';
@@ -74,7 +74,7 @@ export function specialtiesPage(locale, articles) {
     <h2>جلسه فردی بگیرم یا زوج‌درمانی؟</h2>
     <p>اگر می‌خواهید درباره اضطراب یا تجربه خودتان از یک رابطه به‌تنهایی صحبت کنید، جلسه فردی را انتخاب کنید. این جلسه می‌تواند حضوری، آنلاین یا تلفنی باشد. اگر هر دو می‌خواهید روی اختلافی تکراری کار کنید و با هم در جلسه حاضر می‌شوید، گزینه زوج‌درمانی حضوری را انتخاب کنید.</p>
     <p>پیش از رزرو می‌توانید <a class="quiet" href="/#about">سوابق و پروانه شراره ولی‌زاده</a> یا <a class="quiet" href="#visit">نشانی و مسیر مطب در بلوار خیام مشهد</a> را ببینید.</p>`) +
-    '<div class="cards specialty-cards">' + specialties.map(([, fa, en, topics]) =>
+    fees + '<div class="cards specialty-cards">' + specialties.map(([, fa, en, topics]) =>
       '<section class="card"><h2>' + (english ? en : fa) + '</h2><ul>' +
       topics.map(topic => '<li>' + specialtyLink(locale, topic, articles) + '</li>').join('') + '</ul></section>'
     ).join('') + '</div><h2>' + approach + '</h2><p>' + (english
