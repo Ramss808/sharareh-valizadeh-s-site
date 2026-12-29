@@ -45,6 +45,8 @@ for (const url of urls) {
     guides++;
     const record=graph.find(x=>x['@type']==='Article');
     assert.equal(graph.find(x=>x['@type']==='WebPage').mainEntity['@id'],record['@id']);
+    const root = url.includes("/en/") ? "/en" : "/";
+    for (const id of ["about","visit"]) assert.ok(html.includes(`href="${root}#${id}"`),url);
     assert.ok(record.citation.length>0,url);
     for(const ref of record.citation) assert.ok(html.includes('href="'+ref.url+'"'),url);
     assert.ok(html.includes(url.includes('/en/')?'Related reading':'مطالعه مرتبط'),url);
@@ -73,6 +75,7 @@ for (const url of urls) {
     assert.ok(pageInfo.about.some(x=>x['@id']===practice['@id']));
   }
   if(url===origin+'/services'){
+    assert.ok(html.includes("جلسه فردی بگیرم یا زوج‌درمانی؟") && html.includes('href="#visit"'));
     assert.ok(html.includes('برای جلسه اول'));
     assert.equal(graph.find(x=>x['@type']==='BreadcrumbList').itemListElement.at(-1).item,url);
   }

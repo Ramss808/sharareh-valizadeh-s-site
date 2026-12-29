@@ -64,10 +64,17 @@ export function specialtiesMenu(locale, articles) {
 
 export function specialtiesPage(locale, articles) {
   const english = locale === 'en';
-  const heading = english ? 'Specialist counseling services' : 'خدمات تخصصی روان‌شناسی در مشهد و آنلاین';
+  const heading = english ? 'Specialist counseling services' : 'مشاوره فردی و زوج‌درمانی در مشهد';
   const approach = english ? 'Therapeutic approach: schema therapy' : 'رویکرد درمانی: طرحواره‌درمانی';
   return '<section class="wrap page"><h1>' + heading + '</h1><p class="lead">' + specialtyDescription(locale) +
-    '</p><div class="cards specialty-cards">' + specialties.map(([, fa, en, topics]) =>
+    '</p>' + (english ? `
+    <h2>Which appointment should I book?</h2>
+    <p>For a private conversation about anxiety or your own experience of a relationship, choose an individual session in person, online or by phone. If you both want to work on a recurring disagreement together, choose an in-person couples session.</p>
+    <p>Before booking, <a class="quiet" href="/en#about">check Sharareh Vali Zadeh’s credentials</a> or <a class="quiet" href="#visit">get directions to the Khayyam Boulevard office</a>.</p>` : `
+    <h2>جلسه فردی بگیرم یا زوج‌درمانی؟</h2>
+    <p>اگر می‌خواهید درباره اضطراب یا تجربه خودتان از یک رابطه به‌تنهایی صحبت کنید، جلسه فردی را انتخاب کنید. این جلسه می‌تواند حضوری، آنلاین یا تلفنی باشد. اگر هر دو می‌خواهید روی اختلافی تکراری کار کنید و با هم در جلسه حاضر می‌شوید، گزینه زوج‌درمانی حضوری را انتخاب کنید.</p>
+    <p>پیش از رزرو می‌توانید <a class="quiet" href="/#about">سوابق و پروانه شراره ولی‌زاده</a> یا <a class="quiet" href="#visit">نشانی و مسیر مطب در بلوار خیام مشهد</a> را ببینید.</p>`) +
+    '<div class="cards specialty-cards">' + specialties.map(([, fa, en, topics]) =>
       '<section class="card"><h2>' + (english ? en : fa) + '</h2><ul>' +
       topics.map(topic => '<li>' + specialtyLink(locale, topic, articles) + '</li>').join('') + '</ul></section>'
     ).join('') + '</div><h2>' + approach + '</h2><p>' + (english

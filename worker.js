@@ -419,7 +419,7 @@ async function renderPage(request, env, url, ctx) {
     const reviews=env.DB ? (await env.DB.prepare("SELECT rating,comment FROM session_reviews WHERE consent=1 AND visibility='public' AND state='answered' ORDER BY answered_at DESC LIMIT 6").all()).results : [];
     homeContent = {posts,events,video,reviews};
   } else if (path === '/services') {
-    title = (locale === 'en' ? 'Specialist counseling services in Mashhad and online' : 'خدمات تخصصی روان‌شناسی در مشهد و آنلاین') + ' | ' + name;
+    title = (locale === 'en' ? 'Specialist counseling services in Mashhad and online' : 'مشاوره فردی و زوج‌درمانی در مشهد') + ' | ' + name;
     description = specialtyDescription(locale);
     main = specialtiesPage(locale, serviceLinks) + visitSection(locale);
   } else if (path === '/survey') {
@@ -529,7 +529,11 @@ async function renderPage(request, env, url, ctx) {
         htmlEscape(article.body) + '</p>' + guideSection(article,locale,serviceLinks) + articleSources(article.entries,locale) +
         '<p class="notice">' + (locale === 'en' ? 'This article is educational and cannot replace a personal assessment.' :
         'این مطلب برای آگاهی عمومی است و جای ارزیابی فردی توسط متخصص را نمی‌گیرد.') +
-        '</p><div class="actions"><a class="btn" href="' + route('/booking') + '">' + t('گرفتن نوبت مشاوره') +
+        '</p><p><a class="quiet" href="' + route('/') + '#about">' +
+        (locale === 'en' ? 'About Sharareh Vali Zadeh, psychologist in Mashhad' : 'درباره شراره ولی‌زاده، روانشناس در مشهد') +
+        '</a> · <a class="quiet" href="' + route('/') + '#visit">' +
+        (locale === 'en' ? 'Office directions' : 'مسیر مطب در خیام') +
+        '</a></p><div class="actions"><a class="btn" href="' + route('/booking') + '">' + t('گرفتن نوبت مشاوره') +
         '</a><a class="quiet" href="' + route('/services') + '">' + (locale === 'en' ? 'Counseling services' : 'خدمات مشاوره در مشهد و آنلاین') + '</a></div></article></section>';
     }
   }
