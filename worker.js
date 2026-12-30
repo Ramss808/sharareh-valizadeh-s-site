@@ -322,6 +322,8 @@ function pageHtml({title, description, main, origin, path, indexable, article, e
       knowsAbout:locale === 'en' ? ['Schema therapy','Couples therapy','Individual counseling'] : ['طرحواره‌درمانی','زوج‌درمانی','مشاوره فردی'],
       sameAs:Object.values(profiles),
       hasCredential:{url:profiles.license,'@type':'EducationalOccupationalCredential',identifier:'22454',
+        credentialCategory:locale === 'en' ? 'Professional license' : 'پروانه اشتغال تخصصی',
+        recognizedBy:{'@type':'Organization',name:'سازمان نظام روان‌شناسی و مشاوره ایران'},
         name:locale === 'en' ? 'Professional practice license No. 22454' : 'پروانه اشتغال تخصصی شماره ۲۲۴۵۴'}};
     if (portrait) person.image = portrait;
     const practice = {'@type':'LocalBusiness', '@id':origin + '/#practice', name:profileName + ' | ' + t('مشاوره روان‌شناسی'),
@@ -592,6 +594,8 @@ async function renderPage(request, env, url, ctx) {
         const cards=homeContent.reviews.map(r=>'<blockquote class="card" dir="auto"><b>'+r.rating+' / 5</b><p>'+htmlEscape(r.comment)+'</p></blockquote>').join('');
         html=html.replace('<!-- practice-visit -->',()=>'<section class="wrap section feedback"><h2>'+(locale==='en'?'Client feedback':'نظر مراجعان')+'</h2><div class="cards">'+cards+'</div></section><!-- practice-visit -->');
       }
+      html = html.replace('<!-- profile-guide -->', () => '<a class="quiet" href="#visit">' +
+        (locale === 'en' ? 'Address and directions to the Khayyam office' : 'آدرس و مسیر دسترسی به مطب خیام') + '</a>');
       html = html.replace('<!-- professional-profiles -->', () => profileLinks(locale));
       html = html.replace('<!-- practice-visit -->', () => visitSection(locale));
       const feature = homeContent.video && env.VIDEOS ? '<section class="wrap section home-video" aria-label="' +

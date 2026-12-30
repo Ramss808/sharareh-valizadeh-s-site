@@ -34,8 +34,8 @@ const shellEnglish = {
   'حضوری، آنلاین و تلفنی':'In person, online and by phone',
   'شیوه برگزاری جلسه را هنگام انتخاب نوبت مشخص کنید.':'Pick the format that suits you when booking.',
   'دیدن تقویم':'See the calendar',
-  'کارشناس ارشد روان‌شناسی عمومی و دارای پروانه اشتغال تخصصی. بخشی از آموزش حرفه‌ای من بر طرحواره‌درمانی و کار با زوج‌ها متمرکز بوده است.':
-    'I hold a master’s in general psychology and a professional practice license. My training includes schema therapy and working with couples.',
+  'من شراره ولی‌زاده، روان‌شناس در مشهد هستم. در مطب خیام با افراد و زوج‌ها کار می‌کنم. بخشی از آموزش حرفه‌ای من به طرحواره‌درمانی و کار با زوج‌ها اختصاص داشته است.':
+    'I’m Sharareh Valizadeh, a psychologist in Mashhad. I see individuals and couples at my practice on Khayyam Boulevard. My training includes schema therapy and working with couples.',
   'آموزش‌های حرفه‌ای':'Professional training','دوره جامع و پیشرفته طرحواره‌درمانی':'Comprehensive and advanced schema therapy training',
   'طرحواره‌درمانی زوج‌ها':'Schema therapy for couples','سوپرویژن طرحواره‌درمانی':'Schema therapy supervision',
   'مطالب روان‌شناسی':'Psychology articles','برای آشنایی بیشتر با روان‌درمانی':'Learn more about counseling','همه مقالات':'All articles',
@@ -61,7 +61,7 @@ export function localizeShell(persian) {
   for (const [source, target] of Object.entries(shellEnglish).sort(([a],[b]) => b.length-a.length)) {
     html = html.replaceAll(source,target);
   }
-  html = html.replace(/href="\/(#about|#services|services|therapy-room|articles|videos|events|booking)?"/g,
+  html = html.replace(/href="\/(#about|#services|services|therapy-room|articles|videos|events|booking(?:#couples-in-person)?)?"/g,
     (_,route) => 'href="/en' + (route ? (route.startsWith('#') ? '' : '/') + route : '') + '"');
   return html;
 }

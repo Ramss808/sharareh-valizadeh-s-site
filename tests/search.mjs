@@ -58,6 +58,9 @@ for (const url of urls) {
   ]);
   assert.equal(person.hasCredential.url,person.sameAs[0]);
   if(url===origin+'/' || url===origin+'/en'){
+    assert.equal(person.hasCredential.recognizedBy.name,'سازمان نظام روان‌شناسی و مشاوره ایران');
+    assert.ok(html.includes('href="#visit"') && html.includes('id="visit"'));
+    assert.ok(html.includes('href="'+(url===origin+'/'?'':'/en')+'/booking#couples-in-person"'));
     for(const link of person.sameAs) assert.ok(html.includes('href="'+link+'"'),url);
     assert.ok(html.includes(url===origin+'/'?'استعلام پروانه ۲۲۴۵۴':'Verify license 22454'));
   }
